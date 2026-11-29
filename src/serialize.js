@@ -5,7 +5,13 @@ import path from "node:path";
 import { getMessageFromStoreById, getRawMessageFromStoreById, groupCache, getAlbumMessages } from "./helper.js";
 
 const GROUP_CACHE_TTL = 300000;
-const VIEW_ONCE_TYPES = new Set(["viewOnceMessageV2", "viewOnceMessage", "ephemeralMessage"]);
+const VIEW_ONCE_TYPES = new Set([
+  "viewOnceMessageV2",
+  "viewOnceMessage",
+  "viewOnceMessageV2Extension",
+  "ephemeralMessage",
+  "documentWithCaptionMessage",
+]);
 
 function unwrapMessage(msg) {
   let content = msg;
@@ -36,9 +42,17 @@ export async function serialize(sock, m) {
   }
 
   if (m.message) {
+    const rawType = getContentType(m.message);
+    const hasViewOnce =
+      ["viewOnceMessageV2", "viewOnceMessage", "viewOnceMessageV2Extension"].includes(rawType) ||
+      Boolean(m.message?.[rawType]?.message?.imageMessage?.viewOnce) ||
+      Boolean(m.message?.[rawType]?.message?.videoMessage?.viewOnce) ||
+      Boolean(m.message?.[rawType]?.message?.audioMessage?.viewOnce) ||
+      Boolean(m.message?.[rawType]?.viewOnce);
+
     m.message = unwrapMessage(m.message) || m.message;
     m.type = getContentType(m.message);
-    m.isViewOnce = ["viewOnceMessageV2", "viewOnceMessage"].includes(m.type);
+    m.isViewOnce = hasViewOnce || Boolean(m.message?.[m.type]?.viewOnce);
 
     const msgContent = m.message[m.type] || {};
     m.msg = msgContent;
@@ -78,7 +92,16 @@ export async function serialize(sock, m) {
     if (quotedHeader) {
       const stanzaId = contextInfo.stanzaId;
       const rawQuoted = getRawMessageFromStoreById(stanzaId);
-      const qMessage = unwrapMessage(rawQuoted?.message || getMessageFromStoreById(stanzaId) || quotedHeader);
+      const rawQuotedMsg = rawQuoted?.message || getMessageFromStoreById(stanzaId) || quotedHeader;
+      const rawQuotedType = getContentType(rawQuotedMsg);
+      const isQuotedVo =
+        ["viewOnceMessageV2", "viewOnceMessage", "viewOnceMessageV2Extension"].includes(rawQuotedType) ||
+        Boolean(rawQuotedMsg?.[rawQuotedType]?.message?.imageMessage?.viewOnce) ||
+        Boolean(rawQuotedMsg?.[rawQuotedType]?.message?.videoMessage?.viewOnce) ||
+        Boolean(rawQuotedMsg?.[rawQuotedType]?.message?.audioMessage?.viewOnce) ||
+        Boolean(rawQuotedMsg?.[rawQuotedType]?.viewOnce);
+
+      const qMessage = unwrapMessage(rawQuotedMsg);
       const qType = getContentType(qMessage);
       const qMsg = qMessage?.[qType] || qMessage;
 
@@ -113,7 +136,7 @@ export async function serialize(sock, m) {
         sender: isQuotedFromMe ? botJid : (qJid ? jidNormalizedUser(qJid) : (!m.isGroup ? m.sender : undefined)),
         type: qType,
         mtype: qType,
-        isViewOnce: ["viewOnceMessageV2", "viewOnceMessage"].includes(qType),
+        isViewOnce: isQuotedVo || Boolean(qMsg?.viewOnce),
         message: qMessage,
         msg: qMsg,
         mimetype: qMsg?.mimetype || "",

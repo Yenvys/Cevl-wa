@@ -31,8 +31,12 @@ global.albumCache = albumCache;
 export const audioStickerCache = new Map();
 global.audioStickerCache = audioStickerCache;
 
+export const viewOnceCache = new Map();
+global.viewOnceCache = viewOnceCache;
+
 const recentMediaBurst = new Map();
 const MAX_ALBUM_CACHE = 300;
+const MAX_VIEWONCE_CACHE = 500;
 
 function cleanAlbumCache() {
   if (albumCache.size > MAX_ALBUM_CACHE) {
@@ -43,11 +47,50 @@ function cleanAlbumCache() {
     const keys = Array.from(audioStickerCache.keys()).slice(0, audioStickerCache.size - MAX_ALBUM_CACHE);
     for (const k of keys) audioStickerCache.delete(k);
   }
+  if (viewOnceCache.size > MAX_VIEWONCE_CACHE) {
+    const keys = Array.from(viewOnceCache.keys()).slice(0, viewOnceCache.size - MAX_VIEWONCE_CACHE);
+    for (const k of keys) viewOnceCache.delete(k);
+  }
   const now = Date.now();
   for (const [k, v] of recentMediaBurst) {
     if (now - v.lastTime > 60000) recentMediaBurst.delete(k);
   }
 }
+
+export function saveViewOnceMessage(msg) {
+  if (!msg?.key?.id || !msg?.message) return;
+  const rawMsg = msg.message;
+  const voContent =
+    rawMsg.viewOnceMessage?.message ||
+    rawMsg.viewOnceMessageV2?.message ||
+    rawMsg.viewOnceMessageV2Extension?.message ||
+    rawMsg.ephemeralMessage?.message?.viewOnceMessage?.message ||
+    rawMsg.ephemeralMessage?.message?.viewOnceMessageV2?.message ||
+    rawMsg.ephemeralMessage?.message?.viewOnceMessageV2Extension?.message ||
+    rawMsg.documentWithCaptionMessage?.message ||
+    (rawMsg.imageMessage?.viewOnce ? rawMsg : null) ||
+    (rawMsg.videoMessage?.viewOnce ? rawMsg : null) ||
+    (rawMsg.audioMessage?.viewOnce ? rawMsg : null);
+
+  if (voContent) {
+    viewOnceCache.set(msg.key.id, {
+      id: msg.key.id,
+      key: msg.key,
+      remoteJid: msg.key.remoteJid,
+      participant: msg.key.participant || msg.key.remoteJid,
+      fromMe: Boolean(msg.key.fromMe),
+      message: voContent,
+      rawMessage: rawMsg,
+      timestamp: Date.now(),
+    });
+    if (viewOnceCache.size > MAX_VIEWONCE_CACHE) {
+      const oldest = viewOnceCache.keys().next().value;
+      viewOnceCache.delete(oldest);
+    }
+  }
+}
+
+export const getViewOnceFromStoreById = (id) => (id ? viewOnceCache.get(id) || null : null);
 
 function trackAlbumMessage(msg, sock = null) {
   if (!msg || !msg.key?.id || !msg.message) return;
@@ -303,6 +346,12 @@ export const store = {
             if (shaHex) audioStickerCache.set(shaHex, cacheObj);
           }
         } catch {}
+
+        try {
+          saveViewOnceMessage(msg);
+        } catch (e) {
+          console.error("[VO TRACK ERROR]", e);
+        }
       }
       if (added) {
         this.isDirty = true;
@@ -332,6 +381,9 @@ export const store = {
             },
           });
         }
+        try {
+          saveViewOnceMessage(update);
+        } catch {}
       }
       if (updated) this.isDirty = true;
     });
@@ -351,7 +403,10 @@ export const store = {
     if (!this.isDirty) return;
     this.isDirty = false;
     try {
-      await fs.promises.writeFile(filePath, JSON.stringify(Object.fromEntries(this.messages)));
+      const data = JSON.stringify(Object.fromEntries(this.messages), (k, v) =>
+        typeof v === "bigint" ? v.toString() : v
+      );
+      await fs.promises.writeFile(filePath, data);
     } catch (e) {
       this.isDirty = true;
       throw e;
@@ -360,14 +415,25 @@ export const store = {
 
   writeToFileSync(filePath) {
     if (!this.isDirty) return;
-    fs.writeFileSync(filePath, JSON.stringify(Object.fromEntries(this.messages)));
-    this.isDirty = false;
+    try {
+      const data = JSON.stringify(Object.fromEntries(this.messages), (k, v) =>
+        typeof v === "bigint" ? v.toString() : v
+      );
+      fs.writeFileSync(filePath, data);
+      this.isDirty = false;
+    } catch {}
   },
 
   readFromFile(filePath) {
     try {
       const raw = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-      for (const [id, msg] of Object.entries(raw)) this.messages.set(id, msg);
+      for (const [id, msg] of Object.entries(raw)) {
+        this.messages.set(id, msg);
+        this.rawMessages.set(id, { key: { id }, message: msg });
+        try {
+          saveViewOnceMessage({ key: { id }, message: msg });
+        } catch {}
+      }
       this._cleanOldMessages();
     } catch {}
   },

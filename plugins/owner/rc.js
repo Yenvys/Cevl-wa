@@ -285,45 +285,49 @@ export default {
         }
       }
 
-      // 4. Kirim stiker quote resmi via Baileys ori + relay STICKER_ANNOTATION untuk dukungan reaction WhatsApp
+      // 4. Kirim sticker reaction (STICKER_ANNOTATION) langsung ke pesan target tanpa mengirim stiker pesan besar
       const finalBuffer = stickerBuffer || (fs.existsSync(STICKER_WEBP_PATH) ? fs.readFileSync(STICKER_WEBP_PATH) : null);
 
-      for (let i = 0; i < count; i++) {
-        // Kirim via sock.sendMessage standar Baileys dengan quoted pesan yang di-reply (selalu berhasil & tampil di semua client)
-        if (finalBuffer) {
-          await sock.sendMessage(m.from, { sticker: finalBuffer }, { quoted: m.quoted });
-        } else if (stickerMessage) {
-          await sock.relayMessage(m.from, { stickerMessage }, { quoted: m.quoted }).catch(() => { });
+      if (!stickerMessage && finalBuffer) {
+        const media = await prepareWAMessageMedia(
+          { sticker: finalBuffer },
+          { upload: sock.waUploadToServer }
+        ).catch(() => null);
+
+        if (media?.stickerMessage) {
+          stickerMessage = media.stickerMessage;
+          cachedStickerMessage = media.stickerMessage;
+          cachedStickerTime = Date.now();
+          saveStickerJson(media.stickerMessage);
         }
+      }
 
-        // Kirim juga association STICKER_ANNOTATION untuk client WhatsApp yang mendukung reaction badge stiker
-        if (stickerMessage && parentKey) {
-          try {
-            const fullMsg = generateWAMessageFromContent(
-              m.from,
-              {
-                stickerMessage,
-                messageContextInfo: {
-                  messageAssociation: {
-                    associationType: 11, // STICKER_ANNOTATION
-                    parentMessageKey: parentKey,
-                  },
-                },
+      if (!stickerMessage) {
+        throw new Error("Gagal memuat atau menyiapkan stiker untuk reaction.");
+      }
+
+      for (let i = 0; i < count; i++) {
+        const fullMsg = generateWAMessageFromContent(
+          m.from,
+          {
+            stickerMessage,
+            messageContextInfo: {
+              messageAssociation: {
+                associationType: 11, // STICKER_ANNOTATION
+                parentMessageKey: parentKey,
               },
-              { userJid: sock.user?.id }
-            );
+            },
+          },
+          { userJid: sock.user?.id }
+        );
 
-            await sock.relayMessage(m.from, fullMsg.message, {
-              messageId: fullMsg.key.id,
-            });
+        await sock.relayMessage(m.from, fullMsg.message, {
+          messageId: fullMsg.key.id,
+        });
 
-            if (fullMsg.key?.id) {
-              store.messages.set(fullMsg.key.id, fullMsg.message);
-              store.rawMessages.set(fullMsg.key.id, fullMsg);
-            }
-          } catch (e) {
-            // Abaikan jika relay annotation gagal, stiker utama sudah terkirim via Baileys
-          }
+        if (fullMsg.key?.id) {
+          store.messages.set(fullMsg.key.id, fullMsg.message);
+          store.rawMessages.set(fullMsg.key.id, fullMsg);
         }
 
         if (i < count - 1) await new Promise((r) => setTimeout(r, 600));
