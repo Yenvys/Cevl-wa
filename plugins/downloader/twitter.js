@@ -1,6 +1,7 @@
-import axios from "axios";
+import { OmDownloader } from "../../src/omdown.js";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
+
+const omDownloader = new OmDownloader();
 
 export default {
   cmd: ["twitter", "twit", "x", "xdl"],
@@ -14,7 +15,7 @@ export default {
     const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?(?:twitter\.com|x\.com)\/[^\s]+/i) || rawInput.match(/https?:\/\/[^\s]+/i);
     const targetUrl = urlMatch ? urlMatch[0] : rawInput;
 
-    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+    if (!targetUrl || !targetUrl.match(/(?:twitter\.com|x\.com)/i)) {
       return m.reply(
         res.format(
           m.prefix,
@@ -29,30 +30,43 @@ export default {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const apiUrl = getKyzzzUrl("/api/download/twitter", { url: targetUrl });
-      const { data } = await axios.get(apiUrl, { timeout: 25000 });
+      const data = await omDownloader.parse(targetUrl);
+      const rawFormats = data.formats || [];
 
-      if (data && data.status && data.result) {
-        const item = data.result;
-        const mediaUrl = item.url || item.video || item.HD || item.SD;
-        if (mediaUrl) {
-          const caption = `🐦 *Twitter/X Media*\n\n${item.caption || ""}`.trim();
-          if (mediaUrl.includes(".mp4") || item.type === "video") {
-            await sock.sendMessage(m.from, { video: { url: mediaUrl }, caption }, { quoted: m });
-          } else {
-            await sock.sendMessage(m.from, { image: { url: mediaUrl }, caption }, { quoted: m });
-          }
-          await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-          return;
+      const videos = rawFormats.filter((f) => f.kind === "video" || (f.dl && !f.id.includes("audio")));
+      const photos = (data.slides || []).map((s) => s.downloadUrl || s.imageUrl);
+
+      const title = data.title || "Twitter / X Media";
+      const author = data.author ? `@${data.author}` : "X User";
+      const caption = `🐦 *Twitter/X Media*\n\n• 👤 *Author:* ${author}\n• 📝 *Konten:* ${title}`.trim();
+
+      // Jika ada video
+      if (videos.length > 0) {
+        const bestVideo = videos[0];
+        const videoBuffer = await omDownloader.downloadBuffer(bestVideo.dl || bestVideo.downloadUrl, {
+          cookies: data.sessionCookies,
+        });
+
+        await sock.sendMessage(m.from, { video: videoBuffer, caption }, { quoted: m });
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return;
+      }
+
+      // Jika ada foto
+      if (photos.length > 0) {
+        for (const photoUrl of photos.slice(0, 5)) {
+          await sock.sendMessage(m.from, { image: { url: photoUrl }, caption }, { quoted: m });
         }
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return;
       }
 
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error("Gagal mengambil media dari link Twitter/X tersebut."));
+      return m.reply(res.error("Tidak ditemukan media video atau foto pada postingan Twitter/X ini."));
     } catch (e) {
-      console.error("[TWITTER ERROR]", e);
+      console.error("[TWITTER ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Terjadi kesalahan saat mengunduh dari Twitter/X: ${e.message}`));
+      return m.reply(res.error(`Gagal mengunduh media dari Twitter/X: ${e.message}`));
     }
   },
 };

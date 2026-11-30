@@ -2,7 +2,6 @@ import axios from "axios";
 import FormData from "form-data";
 import { downloadMediaMessage } from "baileys";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
 
 export default {
   cmd: ["removebg", "nobg", "hapusbg"],
@@ -10,7 +9,7 @@ export default {
   desc: "Menghapus background (latar belakang) foto secara otomatis",
   exec: async (m, { sock, command }) => {
     const q = m.quoted || m;
-    const mime = (q.msg || q).mimetype || "";
+    const mime = (q.msg || q).mimetype || q.mimetype || "";
 
     if (!/image/.test(mime)) {
       return m.reply(
@@ -25,7 +24,6 @@ export default {
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply(res.wait("Sedang menghapus background foto..."));
 
     try {
       const buffer =
@@ -38,13 +36,22 @@ export default {
       if (!buffer) throw new Error("Gagal mengunduh gambar.");
 
       const form = new FormData();
-      form.append("image", buffer, { filename: "image.png", contentType: mime });
+      form.append("image_file", buffer, { filename: "image.png", contentType: mime || "image/png" });
+      form.append("size", "auto");
 
-      const apiUrl = getKyzzzUrl("/api/tools/remove-bg");
-      const resp = await axios.post(apiUrl, form, {
-        headers: form.getHeaders(),
+      const apiKey = process.env.REMOVEBG_KEY || process.env.REMOVE_BG_API_KEY;
+      if (!apiKey) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error("Kunci API Remove.bg (REMOVEBG_KEY) belum dikonfigurasi di file .env. Dapatkan gratis di https://www.remove.bg/api"));
+      }
+
+      const resp = await axios.post("https://api.remove.bg/v1.0/removebg", form, {
+        headers: {
+          ...form.getHeaders(),
+          "X-Api-Key": apiKey,
+        },
         responseType: "arraybuffer",
-        timeout: 50000,
+        timeout: 45000,
       });
 
       await sock.sendMessage(
@@ -60,7 +67,8 @@ export default {
     } catch (e) {
       console.error("[REMOVE BG ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal menghapus background: ${e.response?.data?.message || e.message}`));
+      const errMsg = e.response?.data ? Buffer.from(e.response.data).toString("utf-8") : e.message;
+      return m.reply(res.error(`Gagal menghapus background: ${errMsg}`));
     }
   },
 };

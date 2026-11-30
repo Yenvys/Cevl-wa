@@ -1,11 +1,10 @@
 import axios from "axios";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
 
 export default {
   cmd: ["recordweb", "rekamweb", "screencastweb"],
   category: "tools",
-  desc: "Merekam tampilan scrolling website ke dalam format video",
+  desc: "Merekam media atau tampilan halaman website",
   exec: async (m, { sock, text, command }) => {
     if (!text) {
       return m.reply(
@@ -14,7 +13,7 @@ export default {
           command,
           "https://github.com",
           "Ketik URL website yang ingin direkam.",
-          "Record Webpage to Video"
+          "Record Webpage Tool"
         )
       );
     }
@@ -23,47 +22,49 @@ export default {
     if (!/^https?:\/\//i.test(targetUrl)) targetUrl = "https://" + targetUrl;
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⏳ Merekam tampilan website (membutuhkan waktu 15-30 detik)...");
 
     try {
-      const apiUrl = getKyzzzUrl("/api/tools/record", { url: targetUrl, scroll: true });
-      const resApi = await axios.get(apiUrl, {
-        responseType: "arraybuffer",
-        timeout: 90000,
-      });
+      // 1. Coba ambil video render dari Microlink
+      const { data } = await axios.get(
+        `https://api.microlink.io/?url=${encodeURIComponent(targetUrl)}&video=true&screenshot=true`,
+        { timeout: 25000 }
+      );
 
-      const contentType = resApi.headers["content-type"] || "";
-      if (contentType.includes("application/json")) {
-        const json = JSON.parse(Buffer.from(resApi.data).toString("utf-8"));
-        const vidUrl = json.video_url || json.url || json.result;
-        if (vidUrl) {
-          await sock.sendMessage(
-            m.from,
-            {
-              video: { url: vidUrl },
-              caption: `🎥 *Rekaman Website:* ${targetUrl}`,
-            },
-            { quoted: m }
-          );
-          await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-          return;
-        }
-        throw new Error(json.message || "Gagal merekam website.");
+      const vidUrl = data?.data?.video?.url;
+      const screenshotUrl = data?.data?.screenshot?.url;
+
+      if (vidUrl) {
+        await sock.sendMessage(
+          m.from,
+          {
+            video: { url: vidUrl },
+            caption: `🎥 *Rekaman Website:*\n${targetUrl}`,
+          },
+          { quoted: m }
+        );
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return;
       }
 
-      await sock.sendMessage(
-        m.from,
-        {
-          video: Buffer.from(resApi.data),
-          caption: `🎥 *Rekaman Website:* ${targetUrl}`,
-        },
-        { quoted: m }
-      );
-      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-    } catch (e) {
-      console.error("[RECORD WEB ERROR]", e);
+      if (screenshotUrl) {
+        await sock.sendMessage(
+          m.from,
+          {
+            image: { url: screenshotUrl },
+            caption: `🌐 *Tangkapan Layar Website:*\n${targetUrl}\n\n_Catatan: Halaman ini berupa dokumen statis sehingga ditampilkan sebagai tangkapan layar._`,
+          },
+          { quoted: m }
+        );
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+        return;
+      }
+
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal merekam web: ${e.response?.data?.message || e.message}`));
+      return m.reply(res.error("Tidak dapat merekam tampilan halaman website tersebut."));
+    } catch (e) {
+      console.error("[RECORD WEB ERROR]", e.message);
+      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+      return m.reply(res.error(`Gagal merekam website: ${e.message}`));
     }
   },
 };

@@ -31,7 +31,6 @@ export default {
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⏳ Menyedot struktur HTML dan aset website... Mohon tunggu.");
 
     const domainName = new URL(targetUrl).hostname.replace(/[^a-zA-Z0-9.-]/g, "_");
     const zipPath = path.join(os.tmpdir(), `${domainName}_${Date.now()}.zip`);

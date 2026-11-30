@@ -49,7 +49,7 @@ async function fallbackFbDownloader(url) {
 
 export default {
   cmd: ["fb", "facebook", "fesnuk"],
-  category: "download",
+  category: "downloader",
   desc: "Download video Facebook (Reels, Watch, Post)",
   exec: async (m, { sock, query, command }) => {
     const urlMatch = (query || "").match(/(https?:\/\/[^\s]+)/i);

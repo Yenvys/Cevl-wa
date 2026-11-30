@@ -1,10 +1,11 @@
+import axios from "axios";
+import * as cheerio from "cheerio";
 import { res } from "../../src/response.js";
-import { kyzzzGet } from "../../src/kyzzz.js";
 
 export default {
   cmd: ["iqiyi", "iq"],
   category: "streaming",
-  desc: "Cari drama, anime, atau film di platform iQIYI",
+  desc: "Cari drama, anime, dan film resmi di iQIYI",
   exec: async (m, { sock, text, command }) => {
     if (!text) {
       return m.reply(
@@ -13,7 +14,7 @@ export default {
           command,
           "love between fairy and devil",
           "Ketik judul drama atau anime yang ingin dicari di iQIYI.",
-          "iQIYI Asian Drama & Anime Search"
+          "iQIYI Streaming Search"
         )
       );
     }
@@ -21,30 +22,60 @@ export default {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const data = await kyzzzGet("/api/streaming/iq-search", {
-        query: text.trim(),
-        type: "all",
-        limit: 8,
+      const query = text.trim();
+      const searchUrl = `https://www.iq.com/search?query=${encodeURIComponent(query)}`;
+      const { data } = await axios.get(searchUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
+        },
+        timeout: 15000,
       });
 
-      const list = data.hasil || data.result || data.data || [];
-      if (!Array.isArray(list) || list.length === 0) {
-        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(`❌ Konten "*${text}*" tidak ditemukan di iQIYI.`);
+      const $ = cheerio.load(data);
+      const nextDataRaw = $("#__NEXT_DATA__").html();
+      let videos = [];
+
+      if (nextDataRaw) {
+        try {
+          const nextJson = JSON.parse(nextDataRaw);
+          videos = nextJson?.props?.initialState?.search?.result?.videos || [];
+        } catch {}
       }
 
-      let out = `🟢 *HASIL PENCARIAN iQIYI: ${text.toUpperCase()}* 🎬\n\n`;
-      list.slice(0, 7).forEach((item, idx) => {
-        out += `*${idx + 1}. ${item.title || item.name}*\n`;
-        if (item.tag || item.type) out += `   📁 Tipe: ${item.tag || item.type}\n`;
-        if (item.score || item.rating) out += `   ⭐ Rating: ${item.score || item.rating}\n`;
-        if (item.url || item.playUrl) out += `   🔗 Link: ${item.url || item.playUrl}\n\n`;
+      if (!Array.isArray(videos) || videos.length === 0) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error(`Konten "*${query}*" tidak ditemukan di iQIYI.`));
+      }
+
+      let out = `🎬 *HASIL PENCARIAN iQIYI: ${query.toUpperCase()}* 🍿\n\n`;
+
+      const cleanTitle = (raw) => (raw || "").replace(/<[^>]+>/g, "").trim();
+
+      const topVideos = videos.slice(0, 6);
+      topVideos.forEach((item, idx) => {
+        const title = cleanTitle(item.name);
+        const year = item.publishYear || "-";
+        const tags = item.categoryTagMap?.TypeDy?.map((t) => t.name).join(", ") || "";
+        const playUrl = item.albumUrl
+          ? item.albumUrl.startsWith("//")
+            ? `https:${item.albumUrl}`
+            : item.albumUrl
+          : `https://www.iq.com/search?query=${encodeURIComponent(title)}`;
+
+        out += `*${idx + 1}. ${title}* (${year})\n`;
+        if (tags) out += `   🎭 Genre: ${tags}\n`;
+        if (item.director) out += `   🎥 Sutradara: ${cleanTitle(item.director)}\n`;
+        out += `   🔗 Nonton: ${playUrl}\n\n`;
       });
+
+      out += `_Buka tautan untuk menonton langsung dengan takarir bahasa Indonesia._`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
       return m.reply(out.trim());
     } catch (e) {
-      console.error("[IQIYI SEARCH ERROR]", e.message);
+      console.error("[IQIYI ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
       return m.reply(res.error(`Gagal mencari di iQIYI: ${e.message}`));
     }

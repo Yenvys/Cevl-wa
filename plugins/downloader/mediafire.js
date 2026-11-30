@@ -1,6 +1,6 @@
 import axios from "axios";
+import * as cheerio from "cheerio";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
 
 const EXT_MIME_MAP = {
   zip: "application/zip",
@@ -26,7 +26,7 @@ const EXT_MIME_MAP = {
 export default {
   cmd: ["mediafire", "mf"],
   category: "downloader",
-  desc: "Mengunduh file dokumen / berkas dari tautan MediaFire",
+  desc: "Mengunduh file berkas langsung dari tautan MediaFire",
   exec: async (m, { sock, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
@@ -50,25 +50,46 @@ export default {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const apiUrl = getKyzzzUrl("/api/download/mediafire", { url: targetUrl });
-      const { data } = await axios.get(apiUrl, { timeout: 25000 });
+      const response = await axios.get(targetUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        },
+        timeout: 25000,
+      });
 
-      if (!data.status || !data.result) {
+      const $ = cheerio.load(response.data);
+      const downloadLink =
+        $("#downloadButton").attr("href") ||
+        $("a#download_link").attr("href") ||
+        $("a.inputpops").attr("href") ||
+        $('a[aria-label="Download file"]').attr("href");
+
+      if (!downloadLink) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Gagal mendapatkan link download MediaFire dari server."));
+        return m.reply(res.error("Gagal mengekstrak tombol unduh dari link MediaFire tersebut."));
       }
 
-      const { title, size, link, mime: apiMime } = data.result;
+      const fileName =
+        $(".dl-btn-label").attr("title") ||
+        $("div.filename").text().trim() ||
+        $(".dl-info .filename").text().trim() ||
+        "mediafire_file";
 
-      const fileName = title || "mediafire_file";
+      const sizeMatch =
+        $("#downloadButton").text().match(/\((.*?)\)/) ||
+        $(".dl-info .filesize span").text().trim() ||
+        "";
+      const fileSize = Array.isArray(sizeMatch) ? sizeMatch[1] : sizeMatch || "-";
+
       const extMatch = fileName.match(/\.([a-zA-Z0-9]+)$/);
       const ext = extMatch ? extMatch[1].toLowerCase() : "";
-      const mimetype = apiMime || EXT_MIME_MAP[ext] || "application/zip";
+      const mimetype = EXT_MIME_MAP[ext] || "application/octet-stream";
 
       const caption =
         `📁 *MEDIAFIRE DOWNLOADER*\n\n` +
         `• 📄 *Nama:* ${fileName}\n` +
-        `• 📦 *Ukuran:* ${size || "-"}\n\n` +
+        `• 📦 *Ukuran:* ${fileSize}\n\n` +
         `⏳ Mengirim berkas...`;
 
       await m.reply(caption);
@@ -76,7 +97,7 @@ export default {
       await sock.sendMessage(
         m.from,
         {
-          document: { url: link },
+          document: { url: downloadLink },
           fileName,
           mimetype,
         },
@@ -85,9 +106,9 @@ export default {
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (e) {
-      console.error("[MEDIAFIRE ERROR]", e);
+      console.error("[MEDIAFIRE ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Terjadi kesalahan saat mengunduh berkas MediaFire: ${e.message}`));
+      return m.reply(res.error(`Gagal mengunduh berkas MediaFire: ${e.message}`));
     }
   },
 };

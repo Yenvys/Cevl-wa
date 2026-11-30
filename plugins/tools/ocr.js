@@ -1,115 +1,116 @@
 import axios from "axios";
-import FormData from "form-data";
 import { downloadMediaMessage } from "baileys";
+import { GoogleGenAI } from "@google/genai";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
+import { config } from "../../config.js";
 
-const MIME_MAP = {
-  "image/jpeg": "image/jpeg",
-  "image/png": "image/png",
-  "image/webp": "image/webp",
-  "image/bmp": "image/bmp",
-  "image/tiff": "image/tiff",
-  "application/pdf": "application/pdf",
-};
+const MODEL = config.geminiModel || "gemini-2.0-flash";
 
-async function ocrSpace(buffer, mime, lang = "eng", engine = 5) {
+async function ocrSpace(buffer, mime = "image/jpeg", lang = "eng") {
   try {
     const { data } = await axios.post(
       "https://api.rifkyshre.biz.id/ocr/space",
       {
         base64: `data:${mime};base64,${buffer.toString("base64")}`,
         language: lang,
-        ocrEngine: engine,
+        ocrEngine: 2,
       },
-      { timeout: 60000, headers: { "Content-Type": "application/json" } }
+      { timeout: 30000, headers: { "Content-Type": "application/json" } }
     );
-    return data;
-  } catch (e) {
-    return { status: false, error: e.message };
-  }
-}
-
-async function ocrKyzzz(buffer) {
-  try {
-    const form = new FormData();
-    form.append("file", buffer, { filename: "ocr.jpg", contentType: "image/jpeg" });
-    const apiUrl = getKyzzzUrl("/api/tools/ocr");
-    const { data } = await axios.post(apiUrl, form, {
-      headers: { ...form.getHeaders() },
-      timeout: 45000,
-    });
-    const textResult = data.text || data.result || data.data;
-    if (textResult) {
-      return { status: true, text: typeof textResult === "string" ? textResult.trim() : JSON.stringify(textResult, null, 2) };
-    }
-    return { status: false, error: "Teks tidak terdeteksi" };
+    const parsedText = data?.ParsedResults?.[0]?.ParsedText || data?.text || "";
+    return parsedText ? { status: true, text: parsedText.trim() } : { status: false };
   } catch (e) {
     return { status: false, error: e.message };
   }
 }
 
 export default {
-  cmd: ["ocr", "scantext", "baca-gambar", "imagetotext"],
+  cmd: ["ocr", "readtext", "scan", "scantext"],
   category: "tools",
-  desc: "Mengekstrak teks di dalam gambar atau dokumen PDF",
+  desc: "Mengekstrak dan membaca teks dari gambar / foto dokumen secara akurat",
+  exec: async (m, { sock, command }) => {
+    const q = m.quoted || m;
+    const mime = (q.msg || q).mimetype || q.mimetype || "";
 
-  exec: async (m, { sock, args, command }) => {
-    const quoted = m.quoted || m;
-    const mimeType = (quoted.msg || quoted).mimetype || "";
-
-    if (!mimeType) {
+    if (!/image/.test(mime)) {
       return m.reply(
         res.format(
           m.prefix,
           command,
-          "ind",
-          "Kirim atau reply gambar/PDF. Opsi bahasa: ind (Indonesia), eng (Inggris)",
-          "Ekstrak Teks Gambar / OCR"
+          "",
+          "Kirim atau reply foto / gambar bertuliskan teks yang ingin diekstrak.",
+          "Optical Character Recognition (OCR)"
         )
       );
     }
 
-    const targetMime = MIME_MAP[mimeType] || (/image/.test(mimeType) ? "image/jpeg" : null);
-    if (!targetMime) {
-      return m.reply(res.warn("Format tidak didukung! Format diterima: JPG, JPEG, PNG, WEBP, BMP, TIF, PDF."));
-    }
-
-    const lang = args[0]?.toLowerCase() || "eng";
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const mediaBuffer =
-        (await quoted.download?.()) ||
+      const buffer =
+        (await q.download?.()) ||
         (await downloadMediaMessage(
-          { key: m.quoted ? { id: m.quoted.id, remoteJid: m.from } : m.key, message: quoted.message || quoted },
+          { key: m.quoted ? { id: m.quoted.id, remoteJid: m.from } : m.key, message: q.message || q },
           "buffer"
         ).catch(() => null));
 
-      if (!mediaBuffer) throw new Error("Gagal mengambil media dari server.");
+      if (!buffer) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error("Gagal mengunduh gambar untuk dipindai."));
+      }
 
-      let text = "";
-      const spaceRes = await ocrSpace(mediaBuffer, targetMime, lang, 5);
-      if (spaceRes?.status && spaceRes?.data?.text?.trim()) {
-        text = spaceRes.data.text.trim();
-      } else {
-        const kyzzzRes = await ocrKyzzz(mediaBuffer);
-        if (kyzzzRes.status && kyzzzRes.text) {
-          text = kyzzzRes.text;
+      let detectedText = "";
+
+      // 1. Ekstraksi utama menggunakan Gemini AI Vision
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+          const imagePart = {
+            inlineData: {
+              mimeType: mime.includes("png") ? "image/png" : "image/jpeg",
+              data: buffer.toString("base64"),
+            },
+          };
+
+          const aiRes = await ai.models.generateContent({
+            model: MODEL,
+            contents: [
+              imagePart,
+              "Bacalah seluruh teks yang tertulis di dalam gambar ini secara presisi, rapi, dan akurat apa adanya. Jangan tambahkan komentar pengantar, cukup tuliskan hasil teksnya.",
+            ],
+          });
+
+          if (aiRes?.text) {
+            detectedText = aiRes.text.trim();
+          }
+        } catch (aiErr) {
+          console.warn("[OCR GEMINI WARN]", aiErr.message);
         }
       }
 
-      if (!text) {
-        await sock.sendMessage(m.from, { react: { text: "⚠️", key: m.key } });
-        return m.reply(res.empty("Media berhasil dipindai, tetapi tidak ada karakter teks yang terdeteksi."));
+      // 2. Fallback jika Gemini belum dikonfigurasi / error
+      if (!detectedText) {
+        const spaceRes = await ocrSpace(buffer, mime);
+        if (spaceRes.status && spaceRes.text) {
+          detectedText = spaceRes.text;
+        }
       }
 
+      if (!detectedText) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error("Tidak ada teks yang dapat dikenali dari gambar ini. Pastikan gambar jelas dan tidak buram."));
+      }
+
+      let out = `📄 *HASIL SCAN TEKS (OCR)*\n\n`;
+      out += `\`\`\`\n${detectedText}\n\`\`\`\n\n`;
+      out += `_Dipindai secara otomatis._`;
+
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(`📝 *HASIL OCR TEKS:*\n\n${text}`);
-    } catch (err) {
-      console.error("[OCR_ERR]", err);
+      return m.reply(out.trim());
+    } catch (e) {
+      console.error("[OCR ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(err.message || "Gagal memproses OCR."));
+      return m.reply(res.error(`Gagal mengekstrak teks dari gambar: ${e.message}`));
     }
   },
 };

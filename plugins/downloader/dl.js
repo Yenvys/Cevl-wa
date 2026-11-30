@@ -36,12 +36,12 @@ function extractAudioFromBuffer(videoBuffer) {
       .audioBitrate(192)
       .format("mp3")
       .on("end", () => {
-        try { fs.unlinkSync(tmpIn); } catch {}
+        try { fs.unlinkSync(tmpIn); } catch { }
         resolve(tmpOut);
       })
       .on("error", (err) => {
-        try { fs.unlinkSync(tmpIn); } catch {}
-        try { fs.unlinkSync(tmpOut); } catch {}
+        try { fs.unlinkSync(tmpIn); } catch { }
+        try { fs.unlinkSync(tmpOut); } catch { }
         reject(err);
       })
       .save(tmpOut);
@@ -62,7 +62,7 @@ async function sendInteractiveMedia(sock, chatId, result, sender, prefix = ".") 
         const media = await prepareWAMessageMedia({ image: Buffer.from(arrBuf) }, { upload: sock.waUploadToServer });
         imageMessage = media.imageMessage;
       }
-    } catch {}
+    } catch { }
 
     const buttons = [];
     if (videos.length) {
@@ -200,7 +200,7 @@ async function sendMediaBuffer(sock, chatId, buffer, type, title, author, quoted
 
 export default {
   cmd: ["dl", "download", "downloader"],
-  category: "download",
+  category: "downloader",
   desc: "Download media dari berbagai platform (TikTok, IG, YouTube, FB, X, dll.) via OmDown",
   exec: async (m, { sock, query, command }) => {
     if (!query) {
@@ -267,7 +267,7 @@ export default {
         const audioPath = await extractAudioFromBuffer(videoBuffer);
         const audioBuffer = fs.readFileSync(audioPath);
         await sendMediaBuffer(sock, m.from, audioBuffer, "audio", dlCache.result.title, dlCache.result.author, m);
-        try { fs.unlinkSync(audioPath); } catch {}
+        try { fs.unlinkSync(audioPath); } catch { }
         return await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
       } catch (err) {
         console.error("[DL_EXTRACT_ERR]", err);
@@ -314,21 +314,21 @@ export default {
           const buf = await omDownloader.downloadBuffer(v.url, { cookies: result.sessionCookies });
           await sendMediaBuffer(sock, m.from, buf, "video", result.title, result.author, m);
           sent++;
-        } catch {}
+        } catch { }
       }
       for (const p of result.photos || []) {
         try {
           const buf = await omDownloader.downloadBuffer(p.url, { cookies: result.sessionCookies });
           await sock.sendMessage(m.from, { image: buf });
           sent++;
-        } catch {}
+        } catch { }
       }
       for (const a of (result.audios || []).slice(0, 1)) {
         try {
           const buf = await omDownloader.downloadBuffer(a.url, { cookies: result.sessionCookies });
           await sendMediaBuffer(sock, m.from, buf, "audio", result.title, result.author, m);
           sent++;
-        } catch {}
+        } catch { }
       }
 
       await sock.sendMessage(m.from, { react: { text: sent ? "✅" : "❌", key: m.key } });

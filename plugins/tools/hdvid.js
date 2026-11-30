@@ -9,7 +9,6 @@ import { downloadMediaMessage } from "baileys";
 import axios from "axios";
 import FormData from "form-data";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
 
 const execFileAsync = promisify(execFile);
 const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
@@ -210,38 +209,44 @@ async function enhanceVideoLocal(videoBuffer, resolution = "2k") {
   }
 }
 
-// Engine Baru: Fast Cloud Enhancer
-async function enhanceVideoKyzzz(videoBuffer) {
-  const form = new FormData();
-  form.append("file", videoBuffer, { filename: "input.mp4", contentType: "video/mp4" });
+// Engine Baru: Fast Enhancer (FFmpeg Bicubic Sharpening)
+async function enhanceVideoFast(videoBuffer) {
+  const inputId = crypto.randomUUID();
+  const inputPath = path.join(os.tmpdir(), `hdvid_fast_in_${inputId}.mp4`);
+  const outputPath = path.join(os.tmpdir(), `hdvid_fast_out_${inputId}.mp4`);
 
-  const apiUrl = getKyzzzUrl("/api/tools/hdvid");
-  const resApi = await axios.post(apiUrl, form, {
-    headers: { ...form.getHeaders() },
-    responseType: "arraybuffer",
-    timeout: 120000,
-  });
+  await fs.writeFile(inputPath, videoBuffer);
 
-  const contentType = resApi.headers["content-type"] || "";
-  if (contentType.includes("application/json")) {
-    const json = JSON.parse(Buffer.from(resApi.data).toString("utf-8"));
-    const outUrl = json.video_url || json.url || json.result;
-    if (outUrl && typeof outUrl === "string" && outUrl.startsWith("http")) {
-      const getVid = await axios.get(outUrl, { responseType: "arraybuffer", timeout: 60000 });
-      return {
-        buffer: Buffer.from(getVid.data),
-        engine: "Fast Cloud Enhancer (Engine Baru)",
-        resolution: "HD 1080p",
-      };
-    }
-    throw new Error(json.message || "Gagal memproses video via Fast Cloud Engine.");
+  try {
+    const ffmpegArgs = [
+      "-y",
+      "-i",
+      inputPath,
+      "-vf",
+      "scale=w=min(1280\\,iw*1.5):h=-2:flags=bicubic,unsharp=5:5:0.8:5:5:0.0",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "22",
+      "-c:a",
+      "copy",
+      outputPath,
+    ];
+
+    await execFileAsync(ffmpegPath, ffmpegArgs, { timeout: 120000 });
+    const outputBuffer = await fs.readFile(outputPath);
+
+    return {
+      buffer: outputBuffer,
+      engine: "Fast Video Enhancer (Engine Baru)",
+      resolution: "HD 720p/1080p",
+    };
+  } finally {
+    await fs.unlink(inputPath).catch(() => {});
+    await fs.unlink(outputPath).catch(() => {});
   }
-
-  return {
-    buffer: Buffer.from(resApi.data),
-    engine: "Fast Cloud Enhancer (Engine Baru)",
-    resolution: "HD 1080p",
-  };
 }
 
 export default {
@@ -311,7 +316,7 @@ export default {
 
       if (isBaru) {
         try {
-          result = await enhanceVideoKyzzz(mediaBuffer);
+          result = await enhanceVideoFast(mediaBuffer);
         } catch (errBaru) {
           console.warn("[HDVID] Engine baru gagal, fallback ke Engine Lama:", errBaru.message);
           result = await enhanceVideoLocal(mediaBuffer, "2k");

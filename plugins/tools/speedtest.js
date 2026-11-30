@@ -1,45 +1,43 @@
-import { exec } from "node:child_process";
-import { promisify } from "node:util";
 import axios from "axios";
 import { res } from "../../src/response.js";
 
-const execPromise = promisify(exec);
-
 export default {
-  cmd: ["speedtest", "speed", "testspeed"],
+  cmd: ["speedtest", "speed", "uji-kecepatan"],
   category: "tools",
-  desc: "Menguji kecepatan koneksi internet dan latency server bot",
+  desc: "Menguji kecepatan unduh dan latensi koneksi internet server bot",
   exec: async (m, { sock }) => {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⚡ Sedang menjalankan tes kecepatan internet... Mohon tunggu.");
 
+    const pingStart = Date.now();
     try {
-      let speedOutput = "";
-      try {
-        const { stdout } = await execPromise("speedtest-cli --simple", { timeout: 45000 });
-        if (stdout && stdout.trim()) speedOutput = stdout.trim();
-      } catch {}
+      // 1. Uji ping / latensi
+      await axios.get("https://1.1.1.1/cdn-cgi/trace", { timeout: 5000 });
+      const pingMs = Date.now() - pingStart;
 
-      if (!speedOutput) {
-        // Fallback network latency & download benchmark
-        const start = Date.now();
-        const testRes = await axios.get("https://speed.cloudflare.com/__down?bytes=10000000", {
-          responseType: "arraybuffer",
-          timeout: 20000,
-        });
-        const durationSec = (Date.now() - start) / 1000;
-        const bytes = testRes.data.length || 10000000;
-        const speedMbps = ((bytes * 8) / (durationSec * 1024 * 1024)).toFixed(2);
+      // 2. Uji download speed menggunakan 10MB chunk dari Cloudflare Speed CDN
+      const dlStart = Date.now();
+      const testChunk = await axios.get("https://speed.cloudflare.com/__down?bytes=10000000", {
+        responseType: "arraybuffer",
+        timeout: 25000,
+      });
+      const dlDurationSec = (Date.now() - dlStart) / 1000;
+      const bytes = testChunk.data.length;
+      const mbps = ((bytes * 8) / (dlDurationSec * 1024 * 1024)).toFixed(2);
 
-        speedOutput = `Ping: ${(durationSec * 100).toFixed(0)} ms\nDownload: ${speedMbps} Mbit/s\nServer: Cloudflare Edge Benchmark`;
-      }
+      let caption = `⚡ *HASIL SPEEDTEST SERVER BOT*\n\n`;
+      caption += `• 📶 *Latensi (Ping):* ${pingMs} ms\n`;
+      caption += `• 🚀 *Download Speed:* *${mbps} Mbps*\n`;
+      caption += `• 📦 *Data Diunduh:* ${(bytes / (1024 * 1024)).toFixed(2)} MB\n`;
+      caption += `• ⏱️ *Durasi Tes:* ${dlDurationSec.toFixed(2)} detik\n`;
+      caption += `• 🌐 *Provider:* Cloudflare Global CDN\n\n`;
+      caption += `_Server bot berjalan stabil dan responsif._`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(`🚀 *HASIL SPEEDTEST BOT:*\n\n\`\`\`\n${speedOutput}\n\`\`\``);
-    } catch (err) {
-      console.error("[SPEEDTEST ERROR]", err);
+      return m.reply(caption.trim());
+    } catch (e) {
+      console.error("[SPEEDTEST ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal menjalankan speedtest: ${err.message}`));
+      return m.reply(res.error(`Gagal melakukan speedtest: ${e.message}`));
     }
   },
 };

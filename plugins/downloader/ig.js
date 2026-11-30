@@ -6,7 +6,7 @@ const NEWSLETTER_JID = "120363401731165846@newsletter";
 
 export default {
   cmd: ["ig", "igdl", "reels", "instagram"],
-  category: "download",
+  category: "downloader",
   desc: "Download video/foto dari Instagram (reel/post/tv)",
   exec: async (m, { sock, query, command }) => {
     const urlMatch = (query || "").match(/(https?:\/\/[^\s]+)/i);

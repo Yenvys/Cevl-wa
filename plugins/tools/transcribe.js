@@ -1,16 +1,17 @@
-import FormData from "form-data";
-import axios from "axios";
 import { downloadMediaMessage } from "baileys";
+import { GoogleGenAI } from "@google/genai";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
+import { config } from "../../config.js";
+
+const MODEL = config.geminiModel || "gemini-2.0-flash";
 
 export default {
   cmd: ["transcribe", "voicetotext", "suaraketeks"],
   category: "tools",
-  desc: "Menerjemahkan rekaman suara (VN / Audio) menjadi teks",
+  desc: "Mentranskripsikan rekaman suara (VN / Audio) menjadi teks",
   exec: async (m, { sock, command }) => {
     const q = m.quoted || m;
-    const mime = (q.msg || q).mimetype || "";
+    const mime = (q.msg || q).mimetype || q.mimetype || "";
 
     if (!/audio|video/.test(mime)) {
       return m.reply(
@@ -18,14 +19,13 @@ export default {
           m.prefix,
           command,
           "",
-          "Kirim VN / Audio atau balas (reply) rekaman suara.",
-          "Transkrip Rekaman Audio / Suara ke Teks"
+          "Kirim VN / Audio atau balas (reply) rekaman suara yang ingin ditranskripsikan.",
+          "Transkrip Audio / Suara ke Teks"
         )
       );
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply(res.wait("Menerjemahkan rekaman suara ke teks..."));
 
     try {
       const buffer =
@@ -37,33 +37,49 @@ export default {
 
       if (!buffer) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Gagal mengunduh audio."));
+        return m.reply(res.error("Gagal mengunduh rekaman audio."));
       }
 
-      const form = new FormData();
-      form.append("audio", buffer, { filename: "audio.mp3", contentType: mime });
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error("Kunci API Gemini (GEMINI_API_KEY) belum dikonfigurasi di file .env."));
+      }
 
-      const apiUrl = getKyzzzUrl("/api/tools/transcribe");
-      const { data } = await axios.post(apiUrl, form, {
-        headers: form.getHeaders(),
-        timeout: 60000,
+      const ai = new GoogleGenAI({ apiKey });
+      const audioPart = {
+        inlineData: {
+          mimeType: mime.includes("ogg") ? "audio/ogg" : mime.includes("mp4") ? "video/mp4" : "audio/mp3",
+          data: buffer.toString("base64"),
+        },
+      };
+
+      const aiRes = await ai.models.generateContent({
+        model: MODEL,
+        contents: [
+          audioPart,
+          "Dengarkan rekaman audio ini dengan teliti. Transkripsikan seluruh isi percakapan atau suara yang terdengar menjadi teks tertulis yang rapi dan akurat apa adanya dalam Bahasa Indonesia/sesuai bahasa aslinya. Jangan tambahkan komentar pembuka atau penutup, cukup tuliskan hasil transkripnya.",
+        ],
       });
 
-      const result = data.result || data.text || data.data || data;
-      const transcriptText =
-        typeof result === "string" ? result : result.text || result.transcript || JSON.stringify(result);
+      const transcriptText = aiRes?.text?.trim();
 
-      if (!transcriptText || transcriptText.trim() === "") {
+      if (!transcriptText) {
         await sock.sendMessage(m.from, { react: { text: "⚠️", key: m.key } });
-        return m.reply(res.empty("Tidak ada suara atau percakapan yang terdeteksi."));
+        return m.reply(res.warn("Tidak ada suara percakapan yang terdeteksi dengan jelas pada rekaman ini."));
       }
 
+      const caption =
+        `🎙️ *TRANSKRIP REKAMAN SUARA*\n\n` +
+        `"${transcriptText}"\n\n` +
+        `_Ditranskripsikan secara otomatis oleh AI._`;
+
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(`📝 *HASIL TRANSKRIP SUARA:*\n\n"${transcriptText.trim()}"`);
+      return m.reply(caption.trim());
     } catch (e) {
-      console.error("[TRANSCRIBE ERROR]", e);
+      console.error("[TRANSCRIBE ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mentranskrip audio: ${e.response?.data?.message || e.message}`));
+      return m.reply(res.error(`Gagal mentranskripsi audio: ${e.message}`));
     }
   },
 };

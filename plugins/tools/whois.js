@@ -1,6 +1,5 @@
 import axios from "axios";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
 
 export default {
   cmd: ["whois", "whoislookup", "cekdomain"],
@@ -19,30 +18,44 @@ export default {
       );
     }
 
-    const domain = text.trim().replace(/^https?:\/\//i, "").split("/")[0];
+    const domain = text.trim().replace(/^https?:\/\//i, "").split("/")[0].toLowerCase();
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const apiUrl = getKyzzzUrl("/api/tools/whois", { domain });
-      const { data } = await axios.get(apiUrl, { timeout: 35000 });
+      const { data } = await axios.get(`https://rdap.org/domain/${domain}`, { timeout: 15000 });
 
-      const result = data.result || data.data || data;
-      if (!result || !result.domain) {
+      if (!data || (!data.ldhName && !data.handle)) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(`❌ Informasi WHOIS untuk domain *"${domain}"* tidak ditemukan.`);
+        return m.reply(res.error(`Informasi WHOIS untuk domain *"${domain}"* tidak ditemukan.`));
       }
 
-      let out = `🌐 *WHOIS DOMAIN INFORMATION*\n\n`;
-      out += `• *Domain:* ${result.domain || result.queried_domain}\n`;
-      out += `• *Registrar:* ${result.registrar || "-"}\n`;
-      out += `• *Tanggal Dibuat:* ${result.created || "-"}\n`;
-      out += `• *Tanggal Kedaluwarsa:* ${result.expires || "-"}\n`;
-      out += `• *Update Terakhir:* ${result.updated || "-"}\n`;
-      out += `• *Status:* ${Array.isArray(result.status) ? result.status.slice(0, 2).join(", ") : result.status || "-"}\n`;
+      const registrarObj = data.entities?.find((e) => e.roles?.includes("registrar"));
+      const registrar =
+        registrarObj?.vcardArray?.[1]?.find((v) => v[0] === "fn")?.[3] ||
+        registrarObj?.handle ||
+        "-";
 
-      const ns = result.nameservers || result.name_servers;
-      if (Array.isArray(ns) && ns.length > 0) {
-        out += `• *Nameservers:*\n  ${ns.slice(0, 4).join("\n  ")}\n`;
+      const registrationEvent = data.events?.find((e) => e.eventAction === "registration")?.eventDate;
+      const expirationEvent = data.events?.find((e) => e.eventAction === "expiration")?.eventDate;
+      const lastChangedEvent = data.events?.find((e) => e.eventAction === "last changed")?.eventDate;
+
+      const created = registrationEvent ? new Date(registrationEvent).toLocaleDateString("id-ID") : "-";
+      const expires = expirationEvent ? new Date(expirationEvent).toLocaleDateString("id-ID") : "-";
+      const updated = lastChangedEvent ? new Date(lastChangedEvent).toLocaleDateString("id-ID") : "-";
+
+      const nameservers = data.nameservers?.map((ns) => ns.ldhName) || [];
+      const statusList = Array.isArray(data.status) ? data.status.slice(0, 3).join(", ") : "-";
+
+      let out = `🌐 *WHOIS DOMAIN INFORMATION*\n\n`;
+      out += `• *Domain:* ${data.ldhName || domain}\n`;
+      out += `• *Registrar:* ${registrar}\n`;
+      out += `• *Tanggal Dibuat:* ${created}\n`;
+      out += `• *Kedaluwarsa:* ${expires}\n`;
+      out += `• *Update Terakhir:* ${updated}\n`;
+      out += `• *Status:* ${statusList}\n`;
+
+      if (nameservers.length > 0) {
+        out += `• *Nameservers:*\n  ${nameservers.slice(0, 4).join("\n  ")}\n`;
       }
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -50,7 +63,7 @@ export default {
     } catch (e) {
       console.error("[WHOIS ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mengambil data WHOIS: ${e.response?.data?.message || e.message}`));
+      return m.reply(res.error(`Gagal mendapatkan informasi domain: ${e.message}`));
     }
   },
 };

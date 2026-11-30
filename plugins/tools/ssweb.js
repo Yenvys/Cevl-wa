@@ -1,62 +1,49 @@
 import axios from "axios";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
 
 export default {
-  cmd: ["ssweb", "screenshotweb", "sspc", "sshp"],
+  cmd: ["ssweb", "screenshotweb", "ss"],
   category: "tools",
-  desc: "Mengambil tangkapan layar (screenshot) halaman website",
+  desc: "Mengambil tangkapan layar (screenshot) penuh dari halaman website",
   exec: async (m, { sock, args, text, command }) => {
-    let inputUrl = args[0] || (m.quoted ? m.quoted.text || "" : "");
-    let device = command === "sshp" ? "mobile" : "desktop";
+    const rawTarget = args[0] || (m.quoted ? m.quoted.text || "" : text);
 
-    if (args.length > 1) {
-      const devInput = args[1].toLowerCase();
-      if (["desktop", "mobile", "tablet"].includes(devInput)) {
-        device = devInput;
-      }
-    }
-
-    if (!inputUrl) {
+    if (!rawTarget) {
       return m.reply(
         res.format(
           m.prefix,
           command,
-          "https://github.com desktop",
-          "Kirim link website yang ingin di-screenshot. Pilihan device: desktop, mobile, tablet",
-          "Screenshot Tampilan Website"
+          "https://github.com",
+          "Kirim URL website yang ingin diambil tangkapan layarnya.",
+          "Web Screenshot Tool"
         )
       );
     }
 
-    const targetUrl = /^https?:\/\//i.test(inputUrl.trim()) ? inputUrl.trim() : `https://${inputUrl.trim()}`;
+    const match = rawTarget.match(/https?:\/\/[^\s]+/i);
+    let targetUrl = match ? match[0] : rawTarget.trim();
+    if (!/^https?:\/\//i.test(targetUrl)) targetUrl = "https://" + targetUrl;
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⏳ Mengambil tangkapan layar website...");
 
     try {
-      const apiUrl = getKyzzzUrl("/api/tools/ssweb", { url: targetUrl, device });
-      const { data: json } = await axios.get(apiUrl, { timeout: 35000 });
+      const screenshotUrl = `https://image.thum.io/get/width/1280/crop/800/${targetUrl}`;
+      const response = await axios.get(screenshotUrl, {
+        responseType: "arraybuffer",
+        timeout: 30000,
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        },
+      });
 
-      if (!json.status || !json.result || !json.result.screenshot_url) {
-        throw new Error(json.message || "Gagal mengambil screenshot dari server.");
-      }
-
-      const screenshotUrl = json.result.screenshot_url;
-      const imgRes = await axios.get(screenshotUrl, { responseType: "arraybuffer", timeout: 25000 });
-      const imgBuffer = Buffer.from(imgRes.data);
-
-      const caption =
-        `🌐 *SCREENSHOT WEBSITE* 📸\n\n` +
-        `• 🔗 *URL:* ${json.result.target_url || targetUrl}\n` +
-        `• 📱 *Device:* ${json.result.device || device}\n` +
-        `• 📦 *Size:* ${json.result.size || "-"}\n\n` +
-        `_Tangkapan layar berhasil dimuat!_`;
+      const buffer = Buffer.from(response.data);
+      const caption = `🌐 *SCREENSHOT WEB*\n\n• 🔗 *URL:* ${targetUrl}\n• 🕒 *Waktu:* ${new Date().toLocaleString("id-ID")}`;
 
       await sock.sendMessage(
         m.from,
         {
-          image: imgBuffer,
+          image: buffer,
           caption,
         },
         { quoted: m }
@@ -64,9 +51,9 @@ export default {
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (e) {
-      console.error("[SSWEB ERROR]", e);
+      console.error("[SSWEB ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mengambil screenshot web: ${e.response?.data?.message || e.message}`));
+      return m.reply(res.error(`Gagal mengambil screenshot website: ${e.message}`));
     }
   },
 };

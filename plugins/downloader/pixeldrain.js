@@ -1,76 +1,90 @@
 import axios from "axios";
 import { res } from "../../src/response.js";
-import { getKyzzzUrl } from "../../src/kyzzz.js";
+
+const formatBytes = (bytes) => {
+  if (!bytes || bytes === 0) return "0 B";
+  const sizes = ["B", "KB", "MB", "GB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  return `${(bytes / Math.pow(1024, i)).toFixed(2)} ${sizes[i]}`;
+};
 
 export default {
   cmd: ["pixeldrain", "pxl", "pxldl"],
   category: "downloader",
-  desc: "Mengunduh file atau video dari tautan Pixeldrain",
+  desc: "Mengunduh file atau video langsung dari tautan Pixeldrain",
   exec: async (m, { sock, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
     const rawInput = (text || quotedText || "").trim();
-    const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?pixeldrain\.com\/[^\s]+/i) || rawInput.match(/https?:\/\/[^\s]+/i);
-    const targetUrl = urlMatch ? urlMatch[0] : rawInput;
+    const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?pixeldrain\.com\/(?:u|l)\/([a-zA-Z0-9]+)/i);
 
-    if (!targetUrl || !targetUrl.includes("pixeldrain.com")) {
+    if (!urlMatch || !urlMatch[1]) {
       return m.reply(
         res.format(
           m.prefix,
           command,
           "https://pixeldrain.com/u/xxxx",
           "Kirim atau reply tautan Pixeldrain yang ingin diunduh.",
-          "Pixeldrain Downloader"
+          "Pixeldrain File Downloader"
         )
       );
     }
 
+    const fileId = urlMatch[1];
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const apiUrl = getKyzzzUrl("/api/download/pixeldrain", { url: targetUrl.trim() });
-      const { data } = await axios.get(apiUrl, { timeout: 25000 });
+      const infoUrl = `https://pixeldrain.com/api/file/${fileId}/info`;
+      const { data } = await axios.get(infoUrl, { timeout: 15000 });
 
-      if (!data.status) {
+      if (data.value === "not_found" || data.success === false) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(data.error || "Gagal memproses URL Pixeldrain."));
+        return m.reply(res.error("File Pixeldrain tidak ditemukan atau telah dihapus."));
       }
 
-      const directUrl =
-        data.directUrl || data.url || data.downloadUrl || data.result?.directUrl || data.result?.url || data.result?.downloadUrl;
-      const fileName = data.fileName || data.title || data.result?.fileName || data.result?.title || "pixeldrain_file";
-      const fileSize = data.fileSize || data.size || data.result?.fileSize || data.result?.size || "-";
-      const mimeType = data.mimeType || data.result?.mimeType || "application/octet-stream";
+      const fileName = data.name || `pixeldrain_${fileId}`;
+      const fileSize = formatBytes(data.size);
+      const mimeType = data.mime_type || "application/octet-stream";
+      const directUrl = `https://pixeldrain.com/api/file/${fileId}?download`;
 
-      if (!directUrl) {
-        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Gagal mendapatkan link download langsung Pixeldrain."));
-      }
-
+      // Jika file berupa video mp4 dan ukuran wajar (< 60MB), kirim sebagai video
+      const isVideo = mimeType.startsWith("video/") || fileName.endsWith(".mp4");
       const caption =
         `📁 *PIXELDRAIN DOWNLOADER*\n\n` +
         `• 📄 *Nama:* ${fileName}\n` +
-        `• 📦 *Ukuran:* ${fileSize}\n\n` +
+        `• 📦 *Ukuran:* ${fileSize}\n` +
+        `• 🏷️ *Tipe:* ${mimeType}\n\n` +
         `⏳ Mengirim berkas...`;
 
       await m.reply(caption);
 
-      await sock.sendMessage(
-        m.from,
-        {
-          document: { url: directUrl },
-          fileName,
-          mimetype: mimeType,
-        },
-        { quoted: m }
-      );
+      if (isVideo && (data.size || 0) < 60 * 1024 * 1024) {
+        await sock.sendMessage(
+          m.from,
+          {
+            video: { url: directUrl },
+            caption: `🎥 *${fileName}* (${fileSize})`,
+          },
+          { quoted: m }
+        );
+      } else {
+        await sock.sendMessage(
+          m.from,
+          {
+            document: { url: directUrl },
+            fileName,
+            mimetype: mimeType,
+          },
+          { quoted: m }
+        );
+      }
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (e) {
-      console.error("[PIXELDRAIN ERROR]", e);
+      console.error("[PIXELDRAIN ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mengunduh file Pixeldrain: ${e.message}`));
+      return m.reply(res.error(`Gagal mengunduh berkas Pixeldrain: ${e.message}`));
     }
   },
 };
