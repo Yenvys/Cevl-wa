@@ -14,13 +14,18 @@ export default {
 
     if (!/audio|video/.test(mime)) {
       return m.reply(
-        `🎙️ *TRANSCRIBE AUDIO / SUARA KE TEKS* 📝\n\n` +
-        `Kirim VN / Audio atau balas audio dengan perintah: \`${m.prefix + command}\``
+        res.format(
+          m.prefix,
+          command,
+          "",
+          "Kirim VN / Audio atau balas (reply) rekaman suara.",
+          "Transkrip Rekaman Audio / Suara ke Teks"
+        )
       );
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⏳ Menerjemahkan rekaman suara ke teks...");
+    await m.reply(res.wait("Menerjemahkan rekaman suara ke teks..."));
 
     try {
       const buffer =

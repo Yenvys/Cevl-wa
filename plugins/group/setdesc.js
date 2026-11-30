@@ -1,5 +1,4 @@
 import { res } from "../../src/response.js";
-import { config } from "../../config.js";
 
 export default {
   cmd: ["setdesc", "setdesk", "setdescription"],
@@ -11,34 +10,22 @@ export default {
     if (!m.isBotAdmin) return m.reply(res.botAdmin);
 
     const input = (text || "").trim();
-    const botName = config.botName || "Cevl";
 
     if (!input) {
-      return m.reply([
-        "╭─── ୨୧ UBAH DESKRIPSI GRUP ୨୧ ───╮",
-        "│ ૮₍˶ᵔ ᵕ ᵔ˶₎ა update info deskripsi!",
-        "╰──────────────────────────────────╯",
-        "",
-        `• Penggunaan: *${m.prefix + command} <deskripsi baru>*`,
-        `• Contoh: *${m.prefix + command} Selamat datang di grup kami, patuhi peraturan!*`,
-        "",
-        "──────── ୨୧ ────────",
-        `© ${botName}`,
-      ].join("\n"));
+      return m.reply(
+        res.format(
+          m.prefix,
+          command,
+          "Selamat datang di grup kami, harap patuhi peraturan dan jaga ketertiban!",
+          "Ketik deskripsi baru untuk grup.",
+          "Ubah Deskripsi Grup"
+        )
+      );
     }
 
     try {
       await sock.groupUpdateDescription(m.from, input);
-      return m.reply([
-        "╭─── ୨୧ UBAH DESKRIPSI GRUP ୨୧ ───╮",
-        "│ ૮₍˶ᵔ ᵕ ᵔ˶₎ა deskripsi diperbarui!",
-        "╰──────────────────────────────────╯",
-        "",
-        "✅ Berhasil memperbarui deskripsi grup!",
-        "",
-        "──────── ୨୧ ────────",
-        `© ${botName}`,
-      ].join("\n"));
+      return m.reply(res.success("Deskripsi grup berhasil diperbarui."));
     } catch (e) {
       return m.reply(res.error(`Gagal memperbarui deskripsi grup: ${e.message || e}`));
     }

@@ -18,13 +18,18 @@ export default {
 
     if (!mime.includes("video")) {
       return m.reply(
-        `🌸 *LIVE PHOTO MAKER* 🌸\n\n` +
-        `Balas / reply video pendek dengan perintah: \`${m.prefix + command}\``
+        res.format(
+          m.prefix,
+          command,
+          "",
+          "Balas / reply video pendek yang ingin dijadikan Live Photo.",
+          "Live Photo Maker - WhatsApp iOS Style"
+        )
       );
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⏳ Sedang memproses Live Photo, tunggu sebentar ya...");
+    await m.reply(res.wait("Sedang memproses Live Photo, silakan tunggu sebentar..."));
 
     const tmpVideo = path.join(os.tmpdir(), `lv_video_${Date.now()}.mp4`);
     const tmpThumb = path.join(os.tmpdir(), `lv_thumb_${Date.now()}.jpg`);

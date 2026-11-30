@@ -10,12 +10,13 @@ export default {
 
     if (!text) {
       return m.reply(
-        `🍿 *LAYARKACA21 (LK21) MOVIE STREAMING* 🎬\n\n` +
-        `*Commands yang tersedia:*\n` +
-        `• *${m.prefix + command} <judul film>* — Cari film di LK21\n` +
-        `• *${m.prefix + command} detail <url>* — Cek detail film\n` +
-        `• *${m.prefix + command} stream <url>* — Dapatkan link streaming\n\n` +
-        `*Contoh:* \`${m.prefix + command} avatar the way of water\``
+        res.format(
+          m.prefix,
+          command,
+          "avatar the way of water",
+          `Opsi lanjutan:\n• ${m.prefix + command} detail <url> (Cek sinopsis & rating)\n• ${m.prefix + command} stream <url> (Ambil link streaming)`,
+          "LayarKaca21 (LK21) Movie Search & Stream"
+        )
       );
     }
 

@@ -8,9 +8,13 @@ export default {
   exec: async (m, { sock, text, command }) => {
     if (!text) {
       return m.reply(
-        `📺 *WETV SERIES & DRAMA EXPLORER* 🍿\n\n` +
-        `Format: \`${m.prefix + command} <judul drama>\`\n` +
-        `*Contoh:* \`${m.prefix + command} layangan putus\``
+        res.format(
+          m.prefix,
+          command,
+          "layangan putus",
+          "Ketik judul drama atau serial WeTV yang ingin dicari.",
+          "WeTV Series & Drama Explorer"
+        )
       );
     }
 

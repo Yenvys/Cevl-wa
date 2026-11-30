@@ -66,9 +66,9 @@ export class Handler {
   _initWatcher() {
     if (process.env.NODE_ENV === "production") return;
 
-    chokidar.watch(this.pluginDir).on("all", (event, loc) => {
+    chokidar.watch(this.pluginDir, { ignoreInitial: true }).on("all", (event, loc) => {
       if ((event === "add" || event === "change") && loc.endsWith(".js")) {
-        this.log.info(`Plugin ${event === "add" ? "Added" : "Updated"}: ${path.basename(loc)}`);
+        this.log.info(`Plugin Updated: ${path.basename(loc)}`);
         this._loadPlugin(loc);
       }
     });
@@ -324,19 +324,16 @@ export class Handler {
                     "";
 
                   const headerMsg = [
-                    "╭─── ୨୧ PESAN TERHAPUS TERDETEKSI ୨୧ ───╮",
-                    "│ ૮₍˶ᵔ ᵕ ᵔ˶₎ა anti delete recovery!",
-                    "╰──────────────────────────────────────╯",
+                    "🗑️ *PESAN TERHAPUS TERDETEKSI*",
+                    "> Pesan yang ditarik berhasil dipulihkan oleh sistem Anti-Delete.",
                     "",
-                    `👤 *Pengirim:* @${senderNum || "Member"}`,
-                    `🕒 *Waktu:* ${new Date().toLocaleTimeString("id-ID")}`,
+                    `• *Pengirim:* @${senderNum || "Member"}`,
+                    `• *Waktu:* ${new Date().toLocaleTimeString("id-ID")}`,
                   ];
 
                   if (textContent) {
-                    headerMsg.push("", "💬 *Isi Pesan:*", textContent);
+                    headerMsg.push("", `• *Isi Pesan:*`, `> ${textContent}`);
                   }
-
-                  headerMsg.push("", "──────── ୨୧ ────────", `© ${config.botName || "Cevl"}`);
 
                   await sock.sendMessage(
                     fromJid,

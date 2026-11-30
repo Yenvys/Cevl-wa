@@ -12,24 +12,21 @@ export default {
       ? m.quoted.text || m.quoted.caption || m.quoted.msg?.text || m.quoted.msg?.caption || ""
       : "";
     const content = (text || quotedText || "").trim();
-    const botName = config.botName || "Cevl";
 
     if (!content) {
-      return m.reply([
-        "╭─── ୨୧ AI SUMMARIZER ୨୧ ───╮",
-        "│ ૮₍˶ᵔ ᵕ ᵔ˶₎ა ringkas teks & artikel!",
-        "╰───────────────────────────╯",
-        "",
-        `• Penggunaan: *${m.prefix + command} <teks panjang>* atau balas pesan teks.`,
-        `• Contoh: *${m.prefix + command} Perkembangan kecerdasan buatan saat ini...*`,
-        "",
-        "──────── ୨୧ ────────",
-        `© ${botName}`,
-      ].join("\n"));
+      return m.reply(
+        res.format(
+          m.prefix,
+          command,
+          "Perkembangan teknologi kecerdasan buatan saat ini...",
+          "Ketik teks panjang atau balas (reply) pesan yang ingin dirangkum.",
+          "AI Summarizer - Ringkas Teks & Artikel"
+        )
+      );
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⏳ Membaca dan merangkum poin-poin penting...");
+    await m.reply(res.wait("Membaca dan merangkum poin-poin penting..."));
 
     try {
       let summary = "";
@@ -55,18 +52,14 @@ export default {
 
       if (!summary || typeof summary !== "string" || !summary.trim()) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Gagal merangkum teks. Silakan coba lagi nanti."));
+        return m.reply(res.error("Gagal merangkum teks. Silakan coba beberapa saat lagi."));
       }
 
       const textMsg = [
-        "╭─── ୨୧ AI SUMMARIZER ୨୧ ───╮",
-        "│ ૮₍˶ᵔ ᵕ ᵔ˶₎ა rangkuman poin penting!",
-        "╰───────────────────────────╯",
+        "📝 *RANGKUMAN TEKS (AI SUMMARY)*",
+        "> Intisari poin penting berhasil dirangkum secara padat dan jelas.",
         "",
         summary.trim(),
-        "",
-        "──────── ୨୧ ────────",
-        `© ${botName}`,
       ].join("\n");
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });

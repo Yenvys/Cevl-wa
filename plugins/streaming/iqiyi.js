@@ -8,9 +8,13 @@ export default {
   exec: async (m, { sock, text, command }) => {
     if (!text) {
       return m.reply(
-        `🟢 *iQIYI ASIAN DRAMA EXPLORER* 🎬\n\n` +
-        `Format: \`${m.prefix + command} <judul drama/anime>\`\n` +
-        `*Contoh:* \`${m.prefix + command} love between fairy and devil\``
+        res.format(
+          m.prefix,
+          command,
+          "love between fairy and devil",
+          "Ketik judul drama atau anime yang ingin dicari di iQIYI.",
+          "iQIYI Asian Drama & Anime Search"
+        )
       );
     }
 

@@ -14,13 +14,18 @@ export default {
 
     if (!/image/.test(mime)) {
       return m.reply(
-        `🪄 *REMOVE BACKGROUND FOTO* ✨\n\n` +
-        `Kirim atau balas foto dengan perintah: \`${m.prefix + command}\``
+        res.format(
+          m.prefix,
+          command,
+          "",
+          "Kirim atau balas (reply) foto yang ingin dihapus background-nya.",
+          "Hapus Background Foto Otomatis"
+        )
       );
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⏳ Sedang menghapus background foto...");
+    await m.reply(res.wait("Sedang menghapus background foto..."));
 
     try {
       const buffer =

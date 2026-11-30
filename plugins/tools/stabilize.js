@@ -34,10 +34,13 @@ export default {
 
     if (!/video/.test(mime)) {
       return m.reply(
-        `🎬 *VIDEO STABILIZER (Anti Goyang)* ✨\n\n` +
-        `Kirim atau reply video dengan perintah: \`${m.prefix + command}\`\n\n` +
-        `*Pilihan Mode:* \`ringan\`, \`sedang\`, \`kuat\`, \`tripod\`\n` +
-        `*Contoh:* \`${m.prefix + command} sedang\``
+        res.format(
+          m.prefix,
+          command,
+          ["ringan", "sedang", "kuat", "tripod"],
+          "Balas / reply video yang ingin distabilkan gerakannya.",
+          "Video Stabilizer - FFmpeg Natural Motion Smoothing"
+        )
       );
     }
 

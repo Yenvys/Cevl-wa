@@ -21,7 +21,7 @@ export default {
       );
     }
 
-    await m.reply("⏳ Memulai broadcast ke semua grup...");
+    await m.reply(res.wait("Memulai pengiriman siaran ke semua grup..."));
 
     try {
       const groups = await sock.groupFetchAllParticipating();
@@ -36,39 +36,29 @@ export default {
 
       const botName = config.botName || "Cevl";
       const broadcastText = [
-        "╭─── ୨୧ BROADCAST BOT ୨୧ ───╮",
-        "│ ૮₍˶ᵔ ᵕ ᵔ˶₎ა pesan owner!",
-        "╰───────────────────────────╯",
+        `📢 *PENGUMUMAN RESMI BOT [ ${botName.toUpperCase()} ]*`,
         "",
         content,
         "",
-        "──────── ୨୧ ────────",
-        "📢 Disiarkan oleh Owner Bot",
-        `© ${botName}`,
+        "> Disiarkan langsung oleh Owner Bot",
       ].join("\n");
 
       for (const gid of groupJids) {
         try {
           await sock.sendMessage(gid, { text: broadcastText });
           success++;
-          await new Promise((r) => setTimeout(r, 1200));
+          await new Promise((r) => setTimeout(r, 1000));
         } catch {
           failed++;
         }
       }
 
-      return m.reply([
-        "╭─── ୨୧ HASIL BROADCAST ୨୧ ───╮",
-        "│ ૮₍˶ᵔ ᵕ ᵔ˶₎ა laporan selesai!",
-        "╰────────────────────────────╯",
-        "",
-        `• Total Grup   : *${groupJids.length}*`,
-        `• Berhasil     : *${success}*`,
-        `• Gagal        : *${failed}*`,
-        "",
-        "──────── ୨୧ ────────",
-        `© ${botName}`,
-      ].join("\n"));
+      return m.reply(
+        `📊 *LAPORAN BROADCAST GRUP*\n\n` +
+        `• *Total Grup:* ${groupJids.length}\n` +
+        `• *Berhasil Terkirim:* ${success}\n` +
+        `• *Gagal:* ${failed}`
+      );
     } catch (e) {
       return m.reply(res.error(`Terjadi kesalahan saat broadcast: ${e.message || e}`));
     }

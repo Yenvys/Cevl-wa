@@ -21,7 +21,7 @@ export default {
       );
     }
 
-    await m.reply("⏳ Memulai pengiriman broadcast...");
+    await m.reply(res.wait("Memulai pengiriman broadcast..."));
 
     try {
       const groups = await sock.groupFetchAllParticipating().catch(() => ({}));
@@ -29,7 +29,7 @@ export default {
       const botName = config.botName || "Cevl";
 
       let sent = 0;
-      const broadcastMsg = `📢 *[ ${botName.toUpperCase()} BROADCAST ]*\n\n${content}\n\n୨ৎ salam hangat dari developer ♡`;
+      const broadcastMsg = `📢 *[ ${botName.toUpperCase()} BROADCAST ]*\n\n${content}\n\n> Pesan siaran resmi developer.`;
 
       for (const jid of targets) {
         try {

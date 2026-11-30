@@ -12,8 +12,13 @@ export default {
 
     if (!/image\/(jpe?g|png|webp)/i.test(mime)) {
       return m.reply(
-        `🍓 *REMINI HD IMAGE ENHANCER* ✨\n\n` +
-        `Kirim atau reply gambar dengan perintah: \`${m.prefix + command}\``
+        res.format(
+          m.prefix,
+          command,
+          "",
+          "Kirim atau balas (reply) gambar yang ingin diperjelas kualitasnya.",
+          "Remini HD Image Enhancer"
+        )
       );
     }
 
@@ -36,15 +41,13 @@ export default {
       }
 
       const kb = (result.input.size / 1024).toFixed(1);
-      const targetTag = m.sender.split("@")[0];
 
       const caption =
-        `🍓 *HASIL REMINI HD* ✨\n\n` +
-        `• 👤 *Pemilik:* @${targetTag}\n` +
-        `• 📊 *Kualitas:* *${result.upscale || "4x"} HD*\n` +
-        `• 📐 *Resolusi:* ${result.input.width}x${result.input.height} ➔ HD Ultra\n` +
-        `• 💾 *Ukuran Awal:* ${kb} KB\n\n` +
-        `_Foto sukses diperjelas dengan detail jernih!_`;
+        `✨ *HASIL REMINI HD ENHANCER*\n\n` +
+        `• *Kualitas:* *${result.upscale || "4x"} HD*\n` +
+        `• *Resolusi:* ${result.input.width}x${result.input.height} ➔ HD Ultra\n` +
+        `• *Ukuran Awal:* ${kb} KB\n\n` +
+        `_Gambar berhasil diperjelas dengan resolusi tinggi!_`;
 
       await sock.sendMessage(
         m.from,

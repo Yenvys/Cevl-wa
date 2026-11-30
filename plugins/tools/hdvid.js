@@ -210,7 +210,7 @@ async function enhanceVideoLocal(videoBuffer, resolution = "2k") {
   }
 }
 
-// Engine Baru: Fast Kyzzz Cloud Enhancer
+// Engine Baru: Fast Cloud Enhancer
 async function enhanceVideoKyzzz(videoBuffer) {
   const form = new FormData();
   form.append("file", videoBuffer, { filename: "input.mp4", contentType: "video/mp4" });
@@ -230,16 +230,16 @@ async function enhanceVideoKyzzz(videoBuffer) {
       const getVid = await axios.get(outUrl, { responseType: "arraybuffer", timeout: 60000 });
       return {
         buffer: Buffer.from(getVid.data),
-        engine: "Kyzzz Fast Cloud API (Engine Baru)",
+        engine: "Fast Cloud Enhancer (Engine Baru)",
         resolution: "HD 1080p",
       };
     }
-    throw new Error(json.message || "Gagal memproses video via API Kyzzz.");
+    throw new Error(json.message || "Gagal memproses video via Fast Cloud Engine.");
   }
 
   return {
     buffer: Buffer.from(resApi.data),
-    engine: "Kyzzz Fast Cloud API (Engine Baru)",
+    engine: "Fast Cloud Enhancer (Engine Baru)",
     resolution: "HD 1080p",
   };
 }
@@ -258,7 +258,7 @@ export default {
         `🎬 *HD VIDEO ENHANCER (Dua Pilihan Engine)* 🪄\n\n` +
         `Kirim atau reply video dengan perintah:\n` +
         `• *${m.prefix + command} lama* atau *${m.prefix + command} v1* (Engine Lama: Ultra HD AI & FFmpeg Lanczos 2K/4K)\n` +
-        `• *${m.prefix + command} baru* atau *${m.prefix + command} v2* (Engine Baru: Kyzzz Fast Cloud HD)\n\n` +
+        `• *${m.prefix + command} baru* atau *${m.prefix + command} v2* (Engine Baru: Fast Cloud HD)\n\n` +
         `*Contoh:* Balas video dengan \`${m.prefix + command} baru\``
       );
     }
@@ -267,7 +267,7 @@ export default {
 
     // Jika user belum memilih engine lama atau baru
     const isLama = /lama|v1|old|4k|2k|ai|local/.test(inputParam);
-    const isBaru = /baru|v2|new|fast|kyzzz/.test(inputParam);
+    const isBaru = /baru|v2|new|fast|cloud/.test(inputParam);
 
     if (!isLama && !isBaru) {
       return m.reply(
@@ -276,7 +276,7 @@ export default {
         `1️⃣ *Engine Lama (AI Ultra HD & FFmpeg)*\n` +
         `   Ketik: \`${m.prefix + command} lama\` atau \`${m.prefix + command} 4k\`\n` +
         `   _Kelebihan: Resolusi hingga 2K/4K, filter ketajaman detail tinggi._\n\n` +
-        `2️⃣ *Engine Baru (Kyzzz Fast Cloud)*\n` +
+        `2️⃣ *Engine Baru (Fast Cloud)*\n` +
         `   Ketik: \`${m.prefix + command} baru\` atau \`${m.prefix + command} v2\`\n` +
         `   _Kelebihan: Proses cloud cepat, optimal untuk video sedang._\n\n` +
         `_Balas video ini kembali dengan pilihan di atas ya!_`
@@ -285,7 +285,7 @@ export default {
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
-    const selectedEngineName = isBaru ? "Engine Baru (Kyzzz Fast Cloud)" : "Engine Lama (AI/FFmpeg Ultra HD)";
+    const selectedEngineName = isBaru ? "Engine Baru (Fast Cloud)" : "Engine Lama (AI/FFmpeg Ultra HD)";
     const sentLoading = await sock.sendMessage(
       m.from,
       { text: `_Mengunduh video dan memproses via *${selectedEngineName}*..._` },

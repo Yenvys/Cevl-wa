@@ -10,10 +10,13 @@ export default {
 
     if (!text) {
       return m.reply(
-        `🍿 *LOKLOK MOVIE & SERIES EXPLORER* 🎬\n\n` +
-        `• Cari film/series: \`${m.prefix + command} <judul>\`\n` +
-        `• Cek episode: \`${m.prefix + command} ep <id>\`\n\n` +
-        `*Contoh:* \`${m.prefix + command} solo leveling\``
+        res.format(
+          m.prefix,
+          command,
+          "solo leveling",
+          `Opsi episode:\n• ${m.prefix + command} ep <id_film> (Melihat daftar episode)`,
+          "Loklok Movies & Series Explorer"
+        )
       );
     }
 
