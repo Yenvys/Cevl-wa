@@ -191,10 +191,8 @@ export default {
 
       const isFromMe = Boolean(m.quoted.fromMe);
       const explanation = isFromMe
-        ? "> *Penyebab Khusus (Pesan dari Nomor Sendiri / fromMe):* Anda me-reply View Once yang dikirim dari nomor HP bot sendiri (`fromMe: true`). Berdasarkan protokol keamanan WhatsApp Multi-Device, server WhatsApp **tidak pernah mengirimkan `mediaKey`** ke perangkat tertaut (WhatsApp Web/Bot) untuk View Once milik sendiri.\n" +
-          "> *Solusi:* Fitur `.rvo` bekerja untuk pesan View Once yang dikirim oleh **orang lain / nomor lain** ke bot atau grup. Silakan tes dengan mengirim View Once dari akun/nomor WhatsApp lain!"
-        : "> *Penyebab:* Pesan ini masuk saat bot sedang offline / restart, atau WhatsApp menyensor kunci dekripsi (`mediaKey`) pada kutipan pesan.\n" +
-          "> *Solusi:* Bot hanya dapat membuka View Once yang diterima ketika bot dalam kondisi aktif/online di chat.";
+        ? "> *Penyebab (Pesan dari Nomor Sendiri / fromMe):* Anda me-reply View Once yang dikirim dari nomor HP bot sendiri (`fromMe: true`). Server WhatsApp tidak pernah menyinkronkan kunci dekripsi (`mediaKey`) ke perangkat tertaut (WhatsApp Web/Baileys) untuk pesan View Once milik sendiri.\n"
+        : "> *Penyebab:* Kunci dekripsi (`mediaKey`) tidak tersedia. Server WhatsApp telah memperbarui protokol keamanan Multi-Device: pesan View Once dari aplikasi resmi WhatsApp dikirimkan ke perangkat tertaut (web/bot) sebagai stub `<unavailable type=\"view_once\" />` tanpa menyertakan `mediaKey` dan URL media.\n";
 
       return m.reply(
         res.warn(
