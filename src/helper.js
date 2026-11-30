@@ -109,9 +109,11 @@ export function saveViewOnceMessage(msg) {
   }
 
   if (
+    target?.viewOnce ||
     target?.imageMessage?.viewOnce ||
     target?.videoMessage?.viewOnce ||
-    target?.audioMessage?.viewOnce
+    target?.audioMessage?.viewOnce ||
+    target?.documentMessage?.viewOnce
   ) {
     isViewOnce = true;
   }
@@ -136,6 +138,15 @@ export function saveViewOnceMessage(msg) {
       if (mediaNode.fileSha256) mediaNode.fileSha256 = toBuffer(mediaNode.fileSha256);
       if (mediaNode.fileEncSha256) mediaNode.fileEncSha256 = toBuffer(mediaNode.fileEncSha256);
     }
+
+    const existing = viewOnceCache.get(msg.key.id);
+    const existingMedia = existing?.message?.imageMessage || existing?.message?.videoMessage || existing?.message?.audioMessage || existing?.message?.documentMessage || existing?.message;
+    if (existingMedia?.mediaKey && (!mediaNode || !mediaNode.mediaKey)) {
+      console.log(`[VO_SAVE] Skip overwrite id=${msg.key.id} (existing has mediaKey, new does not)`);
+      return;
+    }
+
+    console.log(`[VO_SAVE] Cached VO id=${msg.key.id}, fromMe=${msg.key.fromMe}, media=${mediaNode ? Object.keys(target).join(",") : "unknown"}, hasKey=${Boolean(mediaNode?.mediaKey)}, hasUrl=${Boolean(mediaNode?.url || mediaNode?.directPath)}`);
 
     viewOnceCache.set(msg.key.id, {
       id: msg.key.id,
@@ -429,21 +440,54 @@ export const store = {
       for (const update of updates) {
         if (!update.key?.id || !update.message) continue;
         if (this.messages.has(update.key.id)) {
-          this.messages.set(update.key.id, {
-            ...this.messages.get(update.key.id),
-            ...update.message,
-          });
+          const prev = this.messages.get(update.key.id);
+          const prevMedia = prev?.imageMessage || prev?.videoMessage || prev?.audioMessage || prev?.documentMessage;
+          const newMedia = update.message?.imageMessage || update.message?.videoMessage || update.message?.audioMessage || update.message?.documentMessage;
+
+          // Jangan timpa media jika media lama sudah memiliki mediaKey sedangkan update baru tidak ada
+          if (prevMedia?.mediaKey && newMedia && !newMedia.mediaKey) {
+            this.messages.set(update.key.id, {
+              ...prev,
+              ...update.message,
+              ...(prev.imageMessage ? { imageMessage: prev.imageMessage } : {}),
+              ...(prev.videoMessage ? { videoMessage: prev.videoMessage } : {}),
+              ...(prev.audioMessage ? { audioMessage: prev.audioMessage } : {}),
+              ...(prev.documentMessage ? { documentMessage: prev.documentMessage } : {}),
+            });
+          } else {
+            this.messages.set(update.key.id, {
+              ...prev,
+              ...update.message,
+            });
+          }
           updated = true;
         }
         if (this.rawMessages.has(update.key.id)) {
           const prev = this.rawMessages.get(update.key.id);
-          this.rawMessages.set(update.key.id, {
-            ...prev,
-            message: {
-              ...(prev.message || {}),
-              ...update.message,
-            },
-          });
+          const prevMedia = prev?.message?.imageMessage || prev?.message?.videoMessage || prev?.message?.audioMessage || prev?.message?.documentMessage;
+          const newMedia = update.message?.imageMessage || update.message?.videoMessage || update.message?.audioMessage || update.message?.documentMessage;
+
+          if (prevMedia?.mediaKey && newMedia && !newMedia.mediaKey) {
+            this.rawMessages.set(update.key.id, {
+              ...prev,
+              message: {
+                ...(prev.message || {}),
+                ...update.message,
+                ...(prev.message?.imageMessage ? { imageMessage: prev.message.imageMessage } : {}),
+                ...(prev.message?.videoMessage ? { videoMessage: prev.message.videoMessage } : {}),
+                ...(prev.message?.audioMessage ? { audioMessage: prev.message.audioMessage } : {}),
+                ...(prev.message?.documentMessage ? { documentMessage: prev.message.documentMessage } : {}),
+              },
+            });
+          } else {
+            this.rawMessages.set(update.key.id, {
+              ...prev,
+              message: {
+                ...(prev.message || {}),
+                ...update.message,
+              },
+            });
+          }
         }
         try {
           saveViewOnceMessage(update);
