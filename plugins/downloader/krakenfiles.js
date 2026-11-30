@@ -5,13 +5,13 @@ import { res } from "../../src/response.js";
 export default {
   cmd: ["krakenfiles", "kraken", "krakendl"],
   category: "downloader",
-  desc: "Mengunduh file berkas langsung dari tautan Krakenfiles",
+  desc: "Mengunduh file langsung dari tautan Krakenfiles",
   exec: async (m, { sock, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
     const rawInput = (text || quotedText || "").trim();
-    const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?krakenfiles\.com\/[^\s]+/i) || rawInput.match(/https?:\/\/[^\s]+/i);
+    const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?krakenfiles\.com\/view\/[a-zA-Z0-9]+\/file\.html/i) || rawInput.match(/https?:\/\/[^\s]+/i);
     const targetUrl = urlMatch ? urlMatch[0] : rawInput;
 
     if (!targetUrl || !targetUrl.includes("krakenfiles.com")) {
@@ -20,8 +20,8 @@ export default {
           m.prefix,
           command,
           "https://krakenfiles.com/view/xxxx/file.html",
-          "Kirim atau reply tautan Krakenfiles yang ingin diunduh.",
-          "Krakenfiles Downloader"
+          "Kirim atau reply link Krakenfiles yang ingin diunduh.",
+          "Krakenfiles File Downloader"
         )
       );
     }
@@ -68,12 +68,9 @@ export default {
       }
 
       const caption =
-        `📁 *KRAKENFILES DOWNLOADER*\n\n` +
-        `• 📄 *Nama:* ${fileName}\n` +
-        `• 📦 *Ukuran:* ${fileSize}\n\n` +
-        `⏳ Mengirim berkas...`;
-
-      await m.reply(caption);
+        `*KRAKENFILES DOWNLOADER*\n\n` +
+        `> *Nama:* ${fileName}\n` +
+        `> *Ukuran:* ${fileSize}`;
 
       await sock.sendMessage(
         m.from,
@@ -81,6 +78,7 @@ export default {
           document: { url: directUrl },
           fileName,
           mimetype: "application/octet-stream",
+          caption,
         },
         { quoted: m }
       );

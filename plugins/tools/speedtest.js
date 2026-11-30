@@ -6,6 +6,7 @@ export default {
   category: "tools",
   desc: "Menguji kecepatan unduh dan latensi koneksi internet server bot",
   exec: async (m, { sock }) => {
+    const waitMsg = await m.reply("_Menguji kecepatan koneksi server..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     const pingStart = Date.now();
@@ -24,20 +25,26 @@ export default {
       const bytes = testChunk.data.length;
       const mbps = ((bytes * 8) / (dlDurationSec * 1024 * 1024)).toFixed(2);
 
-      let caption = `⚡ *HASIL SPEEDTEST SERVER BOT*\n\n`;
-      caption += `• 📶 *Latensi (Ping):* ${pingMs} ms\n`;
-      caption += `• 🚀 *Download Speed:* *${mbps} Mbps*\n`;
-      caption += `• 📦 *Data Diunduh:* ${(bytes / (1024 * 1024)).toFixed(2)} MB\n`;
-      caption += `• ⏱️ *Durasi Tes:* ${dlDurationSec.toFixed(2)} detik\n`;
-      caption += `• 🌐 *Provider:* Cloudflare Global CDN\n\n`;
-      caption += `_Server bot berjalan stabil dan responsif._`;
+      let caption = `*HASIL SPEEDTEST SERVER*\n\n`;
+      caption += `> *Latensi (Ping):* ${pingMs} ms\n`;
+      caption += `> *Kecepatan Unduh:* ${mbps} Mbps\n`;
+      caption += `> *Ukuran Data:* ${(bytes / (1024 * 1024)).toFixed(2)} MB\n`;
+      caption += `> *Durasi:* ${dlDurationSec.toFixed(2)} detik\n`;
+      caption += `> *Provider:* Cloudflare CDN\n\n`;
+      caption += `_Koneksi server bot beroperasi normal._`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(caption.trim());
+      return sock.sendMessage(m.from, {
+        text: caption.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
       console.error("[SPEEDTEST ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal melakukan speedtest: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal melakukan speedtest: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

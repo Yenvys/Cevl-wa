@@ -36,10 +36,10 @@ export default {
       const item = sample[Math.floor(Math.random() * sample.length)] || results[0];
 
       const caption =
-        `✨ *GOOGLE IMAGE SEARCH*\n\n` +
-        `🔍 *Query:* ${searchQuery}\n` +
-        `🖼️ *Judul:* ${item.title || searchQuery}\n` +
-        `🔗 *Direct URL:* ${item.url}`;
+        `*GOOGLE IMAGE SEARCH*\n\n` +
+        `> *Kata Kunci:* ${searchQuery}\n` +
+        `> *Judul:* ${item.title || searchQuery}\n` +
+        `> *Tautan:* ${item.url}`;
 
       // Coba unduh buffer terlebih dahulu agar pengiriman ke WhatsApp 100% andal
       let sent = false;

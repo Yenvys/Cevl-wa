@@ -20,6 +20,7 @@ export default {
       );
     }
 
+    const waitMsg = await m.reply("_Sedang mencari di Google..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
@@ -27,28 +28,37 @@ export default {
 
       if (!searchRes.status || !searchRes.results || searchRes.results.length === 0) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Tidak ditemukan hasil untuk "*${queryText}*".`));
+        return sock.sendMessage(m.from, {
+          text: res.empty(`Tidak ditemukan hasil untuk "*${queryText}*".`),
+          edit: waitMsg.key,
+        });
       }
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
 
       const items = searchRes.results.slice(0, 8);
-      let caption = `🌐 *GOOGLE SEARCH RESULTS*\n\n`;
-      caption += `🔎 *Query:* ${queryText}\n`;
-      caption += `📊 *Total Hasil:* ${searchRes.results.length} ditemukan\n\n`;
+      let caption = `*HASIL PENCARIAN GOOGLE*\n\n`;
+      caption += `> *Kata Kunci:* ${queryText}\n`;
+      caption += `> *Ditemukan:* ${searchRes.results.length} hasil\n\n`;
 
       items.forEach((item, idx) => {
         caption += `*${idx + 1}. ${item.resource_title}*\n`;
-        if (item.origin_node) caption += `   🏢 Sumber: *${item.origin_node}*\n`;
-        if (item.temporal_stamp) caption += `   🕒 Waktu: ${item.temporal_stamp}\n`;
-        caption += `   🔗 Link: ${item.resolved_endpoint}\n\n`;
+        if (item.origin_node) caption += `   • Sumber: ${item.origin_node}\n`;
+        if (item.temporal_stamp) caption += `   • Waktu: ${item.temporal_stamp}\n`;
+        caption += `   • Link: ${item.resolved_endpoint}\n\n`;
       });
 
-      return m.reply(caption.trim());
+      return sock.sendMessage(m.from, {
+        text: caption.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
       console.error("[GOOGLE ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Terjadi kesalahan saat mencari di Google: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Terjadi kesalahan saat mencari di Google: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

@@ -22,8 +22,6 @@ export default {
       );
     }
 
-    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-
     // 1. DETAIL FILM
     if (sub === "detail") {
       const rawTarget = args.slice(1).join(" ").trim();
@@ -31,9 +29,11 @@ export default {
       const targetId = idMatch[0];
 
       if (!targetId) {
-        await sock.sendMessage(m.from, { react: { text: "⚠️", key: m.key } });
         return m.reply(res.warn(`Format: \`${m.prefix + command} detail <id_film>\` (contoh: tt0499549)`));
       }
+
+      const waitMsg = await m.reply("_Memuat detail informasi film..._");
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
       try {
         const { data } = await axios.get(`${CINEMETA_URL}/meta/movie/${targetId}.json`, { timeout: 15000 });
@@ -41,23 +41,28 @@ export default {
 
         if (!meta || !meta.name) {
           await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-          return m.reply(res.error(`Detail film dengan ID \`${targetId}\` tidak ditemukan.`));
+          return sock.sendMessage(m.from, {
+            text: res.error(`Detail film dengan ID \`${targetId}\` tidak ditemukan.`),
+            edit: waitMsg.key,
+          });
         }
 
         const genres = Array.isArray(meta.genres) ? meta.genres.join(", ") : meta.genres || "-";
         const cast = Array.isArray(meta.cast) ? meta.cast.slice(0, 4).join(", ") : "-";
         const director = Array.isArray(meta.director) ? meta.director.join(", ") : meta.director || "-";
 
-        let caption = `🎬 *DETAIL FILM: ${meta.name.toUpperCase()}*\n\n`;
-        if (meta.releaseInfo || meta.year) caption += `• 📅 *Rilis:* ${meta.releaseInfo || meta.year}\n`;
-        if (meta.imdbRating) caption += `• ⭐ *Rating:* ${meta.imdbRating} / 10\n`;
-        if (meta.runtime) caption += `• ⏱️ *Durasi:* ${meta.runtime}\n`;
-        caption += `• 🎭 *Genre:* ${genres}\n`;
-        if (director !== "-") caption += `• 🎥 *Sutradara:* ${director}\n`;
-        if (cast !== "-") caption += `• 👥 *Pemeran:* ${cast}\n`;
-        if (meta.description) caption += `\n📝 *Sinopsis:*\n${meta.description}\n`;
+        let caption = `*DETAIL FILM: ${meta.name.toUpperCase()}*\n\n`;
+        if (meta.releaseInfo || meta.year) caption += `> *Rilis:* ${meta.releaseInfo || meta.year}\n`;
+        if (meta.imdbRating) caption += `> *Rating:* ${meta.imdbRating} / 10\n`;
+        if (meta.runtime) caption += `> *Durasi:* ${meta.runtime}\n`;
+        caption += `> *Genre:* ${genres}\n`;
+        if (director !== "-") caption += `> *Sutradara:* ${director}\n`;
+        if (cast !== "-") caption += `> *Pemeran:* ${cast}\n`;
+        if (meta.description) caption += `\n*Sinopsis:*\n${meta.description}\n`;
 
-        caption += `\n🔗 *Stream Film Ini:*\n\`${m.prefix + command} stream ${targetId}\``;
+        caption += `\n*Stream Film Ini:*\n\`${m.prefix + command} stream ${targetId}\``;
+
+        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
 
         if (meta.poster) {
           await sock.sendMessage(
@@ -68,16 +73,21 @@ export default {
             },
             { quoted: m }
           );
+          await sock.sendMessage(m.from, { delete: waitMsg.key }).catch(() => {});
         } else {
-          await m.reply(caption.trim());
+          await sock.sendMessage(m.from, {
+            text: caption.trim(),
+            edit: waitMsg.key,
+          });
         }
-
-        await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
         return;
       } catch (e) {
         console.error("[LK21 DETAIL ERROR]", e.message);
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Gagal memuat detail film: ${e.message}`));
+        return sock.sendMessage(m.from, {
+          text: res.error(`Gagal memuat detail film: ${e.message}`),
+          edit: waitMsg.key,
+        });
       }
     }
 
@@ -88,33 +98,44 @@ export default {
       const targetId = idMatch[0];
 
       if (!targetId) {
-        await sock.sendMessage(m.from, { react: { text: "⚠️", key: m.key } });
         return m.reply(res.warn(`Format: \`${m.prefix + command} stream <id_film>\` (contoh: tt0499549)`));
       }
+
+      const waitMsg = await m.reply("_Menyiapkan server streaming..._");
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
       try {
         const streamIndo = `https://www.nontongo.win/embed/movie/${targetId}`;
         const streamBackup = `https://vidsrc.cc/v2/embed/movie/${targetId}`;
 
-        let out = `🍿 *LINK STREAMING LK21 READY* 🎬\n\n`;
-        out += `• 🆔 *IMDb ID:* \`${targetId}\`\n\n`;
+        let out = `*LINK STREAMING FILM*\n\n`;
+        out += `> *IMDb ID:* \`${targetId}\`\n\n`;
         out += `*Pilihan Server Streaming:*\n`;
-        out += `1️⃣ *Server Utama (Sub Indo):*\n${streamIndo}\n\n`;
-        out += `2️⃣ *Server Cadangan (HD):*\n${streamBackup}\n\n`;
-        out += `_Buka link di browser ponsel atau laptop untuk menonton secara langsung!_`;
+        out += `• *Server Utama (Sub Indo):*\n${streamIndo}\n\n`;
+        out += `• *Server Cadangan (HD):*\n${streamBackup}\n\n`;
+        out += `_Buka tautan di browser untuk menonton._`;
 
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-        return m.reply(out.trim());
+        return sock.sendMessage(m.from, {
+          text: out.trim(),
+          edit: waitMsg.key,
+        });
       } catch (e) {
         console.error("[LK21 STREAM ERROR]", e.message);
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Gagal mendapatkan link streaming: ${e.message}`));
+        return sock.sendMessage(m.from, {
+          text: res.error(`Gagal mendapatkan link streaming: ${e.message}`),
+          edit: waitMsg.key,
+        });
       }
     }
 
     // 3. SEARCH MOVIES (DEFAULT)
+    const searchQuery = text.trim();
+    const waitMsg = await m.reply("_Sedang mencari film..._");
+    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+
     try {
-      const searchQuery = text.trim();
       const { data } = await axios.get(
         `${CINEMETA_URL}/catalog/movie/top/search=${encodeURIComponent(searchQuery)}.json`,
         { timeout: 15000 }
@@ -123,23 +144,33 @@ export default {
       const items = data?.metas || [];
       if (!Array.isArray(items) || items.length === 0) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Film "*${searchQuery}*" tidak ditemukan.`));
+        return sock.sendMessage(m.from, {
+          text: res.empty(`Film "*${searchQuery}*" tidak ditemukan.`),
+          edit: waitMsg.key,
+        });
       }
 
-      let out = `🍿 *HASIL PENCARIAN FILM: ${searchQuery.toUpperCase()}* 🎬\n\n`;
+      let out = `*HASIL PENCARIAN FILM*\n\n`;
+      out += `> *Kata Kunci:* ${searchQuery}\n\n`;
       items.slice(0, 8).forEach((item, idx) => {
         out += `*${idx + 1}. ${item.name}* (${item.releaseInfo || item.year || "-"})\n`;
-        out += `   🆔 ID: \`${item.id || item.imdb_id}\`\n\n`;
+        out += `   • ID: \`${item.id || item.imdb_id}\`\n\n`;
       });
 
-      out += `_Ketik \`${m.prefix + command} detail <id>\` untuk sinopsis lengkap atau \`${m.prefix + command} stream <id>\` untuk langsung menonton._`;
+      out += `_Ketik \`${m.prefix + command} detail <id>\` untuk sinopsis atau \`${m.prefix + command} stream <id>\` untuk menonton._`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(out.trim());
+      return sock.sendMessage(m.from, {
+        text: out.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
       console.error("[LK21 SEARCH ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mencari film: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal mencari film: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

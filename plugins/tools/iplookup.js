@@ -19,6 +19,7 @@ export default {
     }
 
     const ip = text.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+    const waitMsg = await m.reply("_Memeriksa informasi alamat IP..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
@@ -50,29 +51,36 @@ export default {
 
       if (!data) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Informasi IP *"${ip}"* tidak ditemukan atau IP tidak valid.`));
+        return sock.sendMessage(m.from, {
+          text: res.error(`Informasi IP *"${ip}"* tidak ditemukan atau IP tidak valid.`),
+          edit: waitMsg.key,
+        });
       }
 
-      let caption = `🌐 *HASIL IP LOOKUP*\n\n`;
-      caption += `• *IP Address:* \`${data.query || ip}\`\n`;
-      caption += `• *Negara:* ${data.country || "-"} (${data.countryCode || "-"})\n`;
-      caption += `• *Wilayah:* ${data.regionName || "-"}\n`;
-      caption += `• *Kota:* ${data.city || "-"}\n`;
-      caption += `• *Kode Pos:* ${data.zip || "-"}\n`;
-      caption += `• *Koordinat:* Lat ${data.lat ?? "-"}, Lon ${data.lon ?? "-"}\n`;
-      caption += `• *Zona Waktu:* ${data.timezone || "-"}\n`;
-      caption += `• *ISP:* ${data.isp || "-"}\n`;
-      caption += `• *Organisasi:* ${data.org || "-"}\n`;
-      caption += `• *AS / Jaringan:* ${data.as || "-"}\n`;
-      caption += `• *Maps:* https://www.google.com/maps?q=${data.lat},${data.lon}\n\n`;
-      caption += `_Pemeriksaan IP selesai!_`;
+      let caption = `*INFORMASI ALAMAT IP*\n\n`;
+      caption += `> *IP Address:* \`${data.query || ip}\`\n`;
+      caption += `> *Negara:* ${data.country || "-"} (${data.countryCode || "-"})\n`;
+      caption += `> *Wilayah:* ${data.regionName || "-"}\n`;
+      caption += `> *Kota:* ${data.city || "-"}\n`;
+      if (data.zip) caption += `> *Kode Pos:* ${data.zip}\n`;
+      if (data.lat && data.lon) caption += `> *Koordinat:* ${data.lat}, ${data.lon}\n`;
+      if (data.timezone) caption += `> *Zona Waktu:* ${data.timezone}\n`;
+      if (data.isp) caption += `> *ISP:* ${data.isp}\n`;
+      if (data.org) caption += `> *Organisasi:* ${data.org}\n`;
+      if (data.as && data.as !== "-") caption += `> *ASN:* ${data.as}\n`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(caption.trim());
+      return sock.sendMessage(m.from, {
+        text: caption.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
-      console.error("[IP LOOKUP ERROR]", e.message);
+      console.error("[IPLOOKUP ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal melakukan lookup IP: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal mengecek IP: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

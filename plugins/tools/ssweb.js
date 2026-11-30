@@ -38,7 +38,7 @@ export default {
       });
 
       const buffer = Buffer.from(response.data);
-      const caption = `🌐 *SCREENSHOT WEB*\n\n• 🔗 *URL:* ${targetUrl}\n• 🕒 *Waktu:* ${new Date().toLocaleString("id-ID")}`;
+      const caption = `*TANGKAPAN LAYAR WEB*\n\n> *URL:* ${targetUrl}\n> *Waktu:* ${new Date().toLocaleString("id-ID")}`;
 
       await sock.sendMessage(
         m.from,

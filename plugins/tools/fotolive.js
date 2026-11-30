@@ -29,7 +29,6 @@ export default {
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply(res.wait("Sedang memproses Live Photo, silakan tunggu sebentar..."));
 
     const tmpVideo = path.join(os.tmpdir(), `lv_video_${Date.now()}.mp4`);
     const tmpThumb = path.join(os.tmpdir(), `lv_thumb_${Date.now()}.jpg`);

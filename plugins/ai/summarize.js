@@ -36,10 +36,10 @@ export default {
       );
     }
 
+    const waitMsg = await m.reply("_Sedang merangkum teks..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      // Jika input berupa atau mengandung URL, scrape konten artikelnya
       const urlMatch = content.match(/https?:\/\/[^\s]+/i);
       let pageTitle = "";
       if (urlMatch) {
@@ -66,7 +66,10 @@ export default {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Kunci API Gemini (GEMINI_API_KEY) belum dikonfigurasi di file .env."));
+        return sock.sendMessage(m.from, {
+          text: res.error("Kunci API Gemini (GEMINI_API_KEY) belum dikonfigurasi di file .env."),
+          edit: waitMsg.key,
+        });
       }
 
       const ai = new GoogleGenAI({ apiKey });
@@ -86,17 +89,20 @@ export default {
       const summary = aiRes?.text?.trim();
       if (!summary) throw new Error("AI tidak menghasilkan teks rangkuman.");
 
-      let out = `📝 *RANGKUMAN TEKS (AI SUMMARY)*\n\n`;
-      if (pageTitle) out += `📌 *Sumber:* ${pageTitle}\n\n`;
+      let out = `*RANGKUMAN TEKS (AI)*\n\n`;
+      if (pageTitle) out += `> *Sumber:* ${pageTitle}\n\n`;
       out += `${summary}\n\n`;
       out += `_Dirangkum secara otomatis oleh AI._`;
 
+      await sock.sendMessage(m.from, { text: out.trim(), edit: waitMsg.key });
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(out.trim());
     } catch (err) {
       console.error("[SUMMARIZE ERROR]", err.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal merangkum: ${err.message}`));
+      await sock.sendMessage(m.from, {
+        text: res.error(`Gagal merangkum: ${err.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

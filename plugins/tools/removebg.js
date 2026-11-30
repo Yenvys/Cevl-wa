@@ -58,7 +58,7 @@ export default {
         m.from,
         {
           image: Buffer.from(resp.data),
-          caption: "🪄 *Background Berhasil Dihapus!* ✨",
+          caption: "*Latar Belakang Foto Dihapus*",
         },
         { quoted: m }
       );

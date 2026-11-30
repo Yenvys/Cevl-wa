@@ -43,11 +43,11 @@ export default {
       const kb = (result.input.size / 1024).toFixed(1);
 
       const caption =
-        `✨ *HASIL REMINI HD ENHANCER*\n\n` +
-        `• *Kualitas:* *${result.upscale || "4x"} HD*\n` +
-        `• *Resolusi:* ${result.input.width}x${result.input.height} ➔ HD Ultra\n` +
-        `• *Ukuran Awal:* ${kb} KB\n\n` +
-        `_Gambar berhasil diperjelas dengan resolusi tinggi!_`;
+        `*REMINI HD ENHANCER*\n\n` +
+        `> *Skala:* ${result.upscale || "4x"} HD\n` +
+        `> *Resolusi:* ${result.input.width}x${result.input.height} ➔ HD Ultra\n` +
+        `> *Ukuran Awal:* ${kb} KB\n\n` +
+        `_Gambar berhasil ditingkatkan kualitasnya._`;
 
       await sock.sendMessage(
         m.from,

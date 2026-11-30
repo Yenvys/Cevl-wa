@@ -38,7 +38,7 @@ export default {
 
       const title = data.title || "Twitter / X Media";
       const author = data.author ? `@${data.author}` : "X User";
-      const caption = `🐦 *Twitter/X Media*\n\n• 👤 *Author:* ${author}\n• 📝 *Konten:* ${title}`.trim();
+      const caption = `*TWITTER / X*\n\n> *Penulis:* ${author}\n> *Konten:* ${title}`.trim();
 
       // Jika ada video
       if (videos.length > 0) {
@@ -62,11 +62,11 @@ export default {
       }
 
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error("Tidak ditemukan media video atau foto pada postingan Twitter/X ini."));
+      return m.reply(res.empty("Tidak ditemukan media video atau foto pada tautan Twitter tersebut."));
     } catch (e) {
       console.error("[TWITTER ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mengunduh media dari Twitter/X: ${e.message}`));
+      return m.reply(res.error(`Gagal mengunduh media Twitter: ${e.message}`));
     }
   },
 };

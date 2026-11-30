@@ -342,25 +342,22 @@ export default {
         {
           video: result.buffer,
           caption:
-            `✨ *VIDEO UPSCALED [ ${result.resolution || "HD"} ]*\n\n` +
-            (result.originalRes ? `> 📐 *Resolusi:* ${result.originalRes} ➔ ${result.targetRes}\n` : "") +
-            (result.duration ? `> ⏱ *Durasi:* ${result.duration}\n` : "") +
-            `> ⚙ *Engine:* ${result.engine}\n\n` +
-            `_Video sukses ditingkatkan ke kualitas jernih!_`,
+            `*VIDEO UPSCALED [ ${result.resolution || "HD"} ]*\n\n` +
+            (result.originalRes ? `> *Resolusi:* ${result.originalRes} ➔ ${result.targetRes}\n` : "") +
+            (result.duration ? `> *Durasi:* ${result.duration}\n` : "") +
+            `> *Engine:* ${result.engine}\n\n` +
+            `_Video berhasil ditingkatkan kualitasnya._`,
           mimetype: "video/mp4",
         },
         { quoted: m }
       );
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return await sock.sendMessage(m.from, {
-        text: `_Selesai diproses dengan ${result.engine}!_`,
-        edit: sentLoading.key,
-      });
+      return await sock.sendMessage(m.from, { delete: sentLoading.key }).catch(() => {});
     } catch (e) {
       console.error("[HDVID ERROR]", e);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return sock.sendMessage(m.from, { text: `*Upscale Error:*\n\`\`\`${e.message || e}\`\`\``, edit: sentLoading.key });
+      return sock.sendMessage(m.from, { text: res.error(`Upscale Error: ${e.message || e}`), edit: sentLoading.key });
     }
   },
 };

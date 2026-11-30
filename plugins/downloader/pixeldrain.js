@@ -48,23 +48,18 @@ export default {
       const mimeType = data.mime_type || "application/octet-stream";
       const directUrl = `https://pixeldrain.com/api/file/${fileId}?download`;
 
-      // Jika file berupa video mp4 dan ukuran wajar (< 60MB), kirim sebagai video
       const isVideo = mimeType.startsWith("video/") || fileName.endsWith(".mp4");
       const caption =
-        `📁 *PIXELDRAIN DOWNLOADER*\n\n` +
-        `• 📄 *Nama:* ${fileName}\n` +
-        `• 📦 *Ukuran:* ${fileSize}\n` +
-        `• 🏷️ *Tipe:* ${mimeType}\n\n` +
-        `⏳ Mengirim berkas...`;
+        `*PIXELDRAIN DOWNLOADER*\n\n` +
+        `> *Nama:* ${fileName}\n` +
+        `> *Ukuran:* ${fileSize}`;
 
-      await m.reply(caption);
-
-      if (isVideo && (data.size || 0) < 60 * 1024 * 1024) {
+      if (isVideo && data.size < 60 * 1024 * 1024) {
         await sock.sendMessage(
           m.from,
           {
             video: { url: directUrl },
-            caption: `🎥 *${fileName}* (${fileSize})`,
+            caption,
           },
           { quoted: m }
         );
@@ -75,6 +70,7 @@ export default {
             document: { url: directUrl },
             fileName,
             mimetype: mimeType,
+            caption,
           },
           { quoted: m }
         );
@@ -84,7 +80,7 @@ export default {
     } catch (e) {
       console.error("[PIXELDRAIN ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mengunduh berkas Pixeldrain: ${e.message}`));
+      return m.reply(res.error(`Gagal mengunduh file Pixeldrain: ${e.message}`));
     }
   },
 };

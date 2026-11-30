@@ -1,11 +1,9 @@
-import axios from "axios";
-import * as cheerio from "cheerio";
-import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-const archiver = require("archiver");
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import axios from "axios";
+import * as cheerio from "cheerio";
+import * as archiver from "archiver";
 import { res } from "../../src/response.js";
 
 export default {
@@ -58,7 +56,7 @@ export default {
       const $ = cheerio.load(html);
 
       const output = fs.createWriteStream(zipPath);
-      const archive = archiver("zip", { zlib: { level: 9 } });
+      const archive = new archiver.ZipArchive({ zlib: { level: 9 } });
 
       const streamPromise = new Promise((resolve, reject) => {
         output.on("close", resolve);
@@ -83,14 +81,18 @@ export default {
       });
 
       const assets = Array.from(assetUrls).slice(0, 15);
+      const addedNames = new Set(["index.html"]);
+
       await Promise.allSettled(
-        assets.map(async (assetHref) => {
+        assets.map(async (assetHref, idx) => {
           try {
             const absoluteUrl = new URL(assetHref, targetUrl).href;
             const assetRes = await axios.get(absoluteUrl, { responseType: "arraybuffer", timeout: 8000 });
-            let cleanPath = new URL(absoluteUrl).pathname;
-            if (cleanPath.startsWith("/")) cleanPath = cleanPath.slice(1);
-            if (!cleanPath) cleanPath = `asset_${Date.now()}`;
+            let cleanPath = new URL(absoluteUrl).pathname.replace(/^\/+/, "");
+            if (!cleanPath || addedNames.has(cleanPath)) {
+              cleanPath = `assets/asset_${idx + 1}_${Date.now()}`;
+            }
+            addedNames.add(cleanPath);
             archive.append(Buffer.from(assetRes.data), { name: cleanPath });
           } catch {}
         })
@@ -103,11 +105,11 @@ export default {
       const sizeMb = (fileBuffer.length / (1024 * 1024)).toFixed(2);
 
       const caption =
-        `📦 *WEB CLONE SELESAI*\n\n` +
-        `• 🌐 *Domain:* \`${domainName}\`\n` +
-        `• 🔗 *Target:* ${targetUrl}\n` +
-        `• 📁 *Ukuran Berkas:* ${sizeMb} MB\n\n` +
-        `_Arsip ZIP berisi file index.html dan seluruh aset halaman._`;
+        `*WEB ASSET CLONER*\n\n` +
+        `> *Domain:* ${domainName}\n` +
+        `> *Target:* ${targetUrl}\n` +
+        `> *Ukuran:* ${sizeMb} MB\n\n` +
+        `_Arsip ZIP berisi file index.html dan aset halaman._`;
 
       await sock.sendMessage(
         m.from,

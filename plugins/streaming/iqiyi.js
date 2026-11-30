@@ -19,6 +19,7 @@ export default {
       );
     }
 
+    const waitMsg = await m.reply("_Sedang mencari di iQIYI..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
@@ -46,10 +47,14 @@ export default {
 
       if (!Array.isArray(videos) || videos.length === 0) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Konten "*${query}*" tidak ditemukan di iQIYI.`));
+        return sock.sendMessage(m.from, {
+          text: res.empty(`Konten "*${query}*" tidak ditemukan di iQIYI.`),
+          edit: waitMsg.key,
+        });
       }
 
-      let out = `🎬 *HASIL PENCARIAN iQIYI: ${query.toUpperCase()}* 🍿\n\n`;
+      let out = `*HASIL PENCARIAN iQIYI*\n\n`;
+      out += `> *Kata Kunci:* ${query}\n\n`;
 
       const cleanTitle = (raw) => (raw || "").replace(/<[^>]+>/g, "").trim();
 
@@ -65,19 +70,25 @@ export default {
           : `https://www.iq.com/search?query=${encodeURIComponent(title)}`;
 
         out += `*${idx + 1}. ${title}* (${year})\n`;
-        if (tags) out += `   🎭 Genre: ${tags}\n`;
-        if (item.director) out += `   🎥 Sutradara: ${cleanTitle(item.director)}\n`;
-        out += `   🔗 Nonton: ${playUrl}\n\n`;
+        if (tags) out += `   • Genre: ${tags}\n`;
+        if (item.director) out += `   • Sutradara: ${cleanTitle(item.director)}\n`;
+        out += `   • Tautan: ${playUrl}\n\n`;
       });
 
-      out += `_Buka tautan untuk menonton langsung dengan takarir bahasa Indonesia._`;
+      out += `_Buka tautan untuk menonton langsung._`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(out.trim());
+      return sock.sendMessage(m.from, {
+        text: out.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
       console.error("[IQIYI ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mencari di iQIYI: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal mencari di iQIYI: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

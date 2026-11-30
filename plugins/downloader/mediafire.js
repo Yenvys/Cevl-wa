@@ -87,12 +87,9 @@ export default {
       const mimetype = EXT_MIME_MAP[ext] || "application/octet-stream";
 
       const caption =
-        `📁 *MEDIAFIRE DOWNLOADER*\n\n` +
-        `• 📄 *Nama:* ${fileName}\n` +
-        `• 📦 *Ukuran:* ${fileSize}\n\n` +
-        `⏳ Mengirim berkas...`;
-
-      await m.reply(caption);
+        `*MEDIAFIRE DOWNLOADER*\n\n` +
+        `> *Nama:* ${fileName}\n` +
+        `> *Ukuran:* ${fileSize}`;
 
       await sock.sendMessage(
         m.from,
@@ -100,6 +97,7 @@ export default {
           document: { url: downloadLink },
           fileName,
           mimetype,
+          caption,
         },
         { quoted: m }
       );

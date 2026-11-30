@@ -44,6 +44,7 @@ export default {
       );
     }
 
+    const waitMsg = await m.reply("_Sedang memindai teks dari gambar..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
@@ -56,7 +57,10 @@ export default {
 
       if (!buffer) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Gagal mengunduh gambar untuk dipindai."));
+        return sock.sendMessage(m.from, {
+          text: res.error("Gagal mengunduh gambar untuk dipindai."),
+          edit: waitMsg.key,
+        });
       }
 
       let detectedText = "";
@@ -98,19 +102,28 @@ export default {
 
       if (!detectedText) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Tidak ada teks yang dapat dikenali dari gambar ini. Pastikan gambar jelas dan tidak buram."));
+        return sock.sendMessage(m.from, {
+          text: res.error("Tidak ada teks yang dapat dikenali dari gambar ini. Pastikan gambar jelas dan tidak buram."),
+          edit: waitMsg.key,
+        });
       }
 
-      let out = `📄 *HASIL SCAN TEKS (OCR)*\n\n`;
+      let out = `*HASIL PEMINDAIAN TEKS (OCR)*\n\n`;
       out += `\`\`\`\n${detectedText}\n\`\`\`\n\n`;
       out += `_Dipindai secara otomatis._`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(out.trim());
+      return sock.sendMessage(m.from, {
+        text: out.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
       console.error("[OCR ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mengekstrak teks dari gambar: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal mengekstrak teks dari gambar: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

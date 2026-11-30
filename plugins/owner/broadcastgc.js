@@ -47,111 +47,128 @@ export default {
           return m.reply(res.warn("Bot belum bergabung ke grup manapun."));
         }
 
-        let out = `📋 *DAFTAR GRUP AKTIF BOT (${groupList.length} Grup)*\n\n`;
+        let out = `*DAFTAR GRUP AKTIF BOT (${groupList.length} Grup)*\n\n`;
         groupList.forEach((g, idx) => {
           const isExcluded = settings.excluded.includes(g.id);
-          const status = isExcluded ? "❌ [Dikecualikan]" : "✅ [Aktif Siaran]";
+          const status = isExcluded ? "[Dikecualikan]" : "[Aktif Siaran]";
           const memberCount = g.participants?.length || 0;
           out += `*${idx + 1}. ${g.subject || "Tanpa Nama"}*\n`;
-          out += `   🆔 JID: \`${g.id}\`\n`;
-          out += `   👥 Member: ${memberCount} | Status: ${status}\n\n`;
+          out += `   > JID: \`${g.id}\`\n`;
+          out += `   > Member: ${memberCount} | Status: ${status}\n\n`;
         });
 
-        out += `_Gunakan \`${m.prefix + command} toggle <nomor/JID>\` untuk mengaktifkan/mengecualikan grup dari siaran._`;
+        out += `_Gunakan \`${m.prefix + command} toggle <nomor/JID>\` untuk mengaktifkan/mengecualikan grup._`;
 
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
         return m.reply(out.trim());
-      } catch (e) {
+      } catch (err) {
+        console.error("[BROADCAST GC LIST ERROR]", err);
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Gagal memuat daftar grup: ${e.message}`));
+        return m.reply(res.error(`Gagal memuat daftar grup: ${err.message}`));
       }
     }
 
-    // 2. TOGGLE KECUALIKAN GRUP (EXCLUDE / TOGGLE)
-    if (sub === "toggle" || sub === "exclude") {
-      const targetInput = args[1];
-      if (!targetInput) {
+    // 2. TOGGLE PENGECUALIAN GRUP
+    if (sub === "toggle" || sub === "exclude" || sub === "include") {
+      const targetParam = (args[1] || "").trim();
+      if (!targetParam) {
         return m.reply(
           res.format(
             m.prefix,
-            `${command} toggle <nomor_urut_list atau JID_grup>`,
-            "1",
-            "Gunakan nomor grup dari perintah list untuk mengecualikan grup.",
-            "Pengaturan Daftar Grup Siaran"
+            `${command} toggle`,
+            "1 atau 120363xxx@g.us",
+            "Ketik nomor urut dari daftar grup (.broadcastgc list) atau langsung masukkan JID grup.",
+            "Toggle Pengecualian Grup Broadcast"
           )
         );
       }
 
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
       try {
         const groups = await sock.groupFetchAllParticipating();
         const groupList = Object.values(groups || {});
-        let targetJid = "";
-        let targetName = "";
 
-        if (/^\d+$/.test(targetInput)) {
-          const idx = parseInt(targetInput, 10) - 1;
+        let targetJid = "";
+        let targetSubject = "";
+
+        if (/^\d+$/.test(targetParam)) {
+          const idx = parseInt(targetParam, 10) - 1;
           if (idx >= 0 && idx < groupList.length) {
             targetJid = groupList[idx].id;
-            targetName = groupList[idx].subject;
+            targetSubject = groupList[idx].subject;
           }
-        } else if (targetInput.includes("@g.us")) {
-          targetJid = targetInput;
-          targetName = groups[targetInput]?.subject || targetInput;
+        } else if (targetParam.endsWith("@g.us")) {
+          targetJid = targetParam;
+          targetSubject = groups[targetParam]?.subject || targetParam;
         }
 
         if (!targetJid) {
-          return m.reply(res.warn(`Grup dengan target "${targetInput}" tidak ditemukan dalam daftar grup bot.`));
+          await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+          return m.reply(res.warn(`Grup dengan target "${targetParam}" tidak ditemukan di daftar grup bot.`));
         }
 
         const isCurrentlyExcluded = settings.excluded.includes(targetJid);
         if (isCurrentlyExcluded) {
           settings.excluded = settings.excluded.filter((id) => id !== targetJid);
           saveSettings(settings);
-          return m.reply(res.success(`Grup *${targetName}* kini diaktifkan kembali untuk menerima siaran broadcast.`));
+          await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+          return m.reply(
+            res.success(`Grup *${targetSubject}* berhasil diaktifkan kembali untuk menerima broadcast.`)
+          );
         } else {
           settings.excluded.push(targetJid);
           saveSettings(settings);
-          return m.reply(res.success(`Grup *${targetName}* kini dikecualikan (tidak akan menerima broadcast).`));
+          await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+          return m.reply(
+            res.success(`Grup *${targetSubject}* berhasil dikecualikan dari daftar broadcast.`)
+          );
         }
-      } catch (e) {
-        return m.reply(res.error(`Gagal mengubah pengaturan grup: ${e.message}`));
+      } catch (err) {
+        console.error("[BROADCAST GC TOGGLE ERROR]", err);
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return m.reply(res.error(`Gagal mengubah status grup: ${err.message}`));
       }
     }
 
-    // 3. KIRIM BROADCAST
-    const rawContent = (query || text || args?.join(" ") || m.query || m.quoted?.text || "").trim();
-
-    const q = m.quoted;
-    const mime = (q?.msg || q)?.mimetype || "";
+    // 3. EKSEKUSI BROADCAST KE SELURUH GRUP
+    const q = m.quoted || m;
+    const mime = (q.msg || q).mimetype || q.mimetype || "";
     const isMedia = /image|video|audio/.test(mime);
+    const rawContent = (query || text || args?.join(" ") || (m.quoted ? m.quoted.text : "") || "").trim();
 
     if (!rawContent && !isMedia) {
       return m.reply(
         res.format(
           m.prefix,
           command,
-          "Halo semua, bot update fitur terbaru!",
-          `Opsi pengaturan grup:\n• \`${m.prefix + command} list\` (Lihat daftar grup & status)\n• \`${m.prefix + command} toggle <no/JID>\` (Kecualikan/aktifkan grup tertentu)\n• Kirim atau reply media untuk broadcast dengan gambar/video.`,
+          "Halo semuanya! Ada pengumuman penting hari ini.",
+          "Opsi perintah:\n• .broadcastgc list (Melihat daftar & status grup)\n• .broadcastgc toggle <no/JID> (Kecualikan/aktifkan grup)",
           "Broadcast Pesan ke Grup"
         )
       );
     }
 
-    await m.reply(res.wait("Memulai pengiriman siaran ke grup yang aktif..."));
+    const waitMsg = await m.reply("_Memulai pengiriman siaran ke grup aktif..._");
 
     try {
       const groups = await sock.groupFetchAllParticipating();
       const groupList = Object.values(groups || {});
 
       if (!groupList.length) {
-        return m.reply(res.warn("Bot belum bergabung ke grup manapun."));
+        return sock.sendMessage(m.from, {
+          text: res.warn("Bot belum bergabung ke grup manapun."),
+          edit: waitMsg.key,
+        });
       }
 
       // Filter grup yang tidak dikecualikan
       const eligibleGroups = groupList.filter((g) => !settings.excluded.includes(g.id));
 
       if (!eligibleGroups.length) {
-        return m.reply(res.warn("Semua grup sedang dalam status dikecualikan pada daftar pengaturan."));
+        return sock.sendMessage(m.from, {
+          text: res.warn("Semua grup sedang dalam status dikecualikan pada daftar pengaturan."),
+          edit: waitMsg.key,
+        });
       }
 
       let success = 0;
@@ -159,7 +176,7 @@ export default {
 
       const botName = config.botName || "Cevl";
       const broadcastCaption = [
-        `📢 *PENGUMUMAN RESMI [ ${botName.toUpperCase()} ]*`,
+        `*PENGUMUMAN RESMI [ ${botName.toUpperCase()} ]*`,
         "",
         rawContent,
         "",
@@ -199,17 +216,23 @@ export default {
       }
 
       const report =
-        `📊 *LAPORAN BROADCAST GRUP*\n\n` +
-        `• *Total Grup Terdaftar:* ${groupList.length}\n` +
-        `• *Grup Dituju (Aktif):* ${eligibleGroups.length}\n` +
-        `• *Dikecualikan:* ${settings.excluded.length}\n` +
-        `• *Berhasil Terkirim:* ${success}\n` +
-        `• *Gagal:* ${failed}`;
+        `*LAPORAN SIARAN GRUP*\n\n` +
+        `> *Total Grup:* ${groupList.length}\n` +
+        `> *Target Aktif:* ${eligibleGroups.length}\n` +
+        `> *Dikecualikan:* ${settings.excluded.length}\n` +
+        `> *Terkirim:* ${success}\n` +
+        `> *Gagal:* ${failed}`;
 
-      return m.reply(report);
+      return sock.sendMessage(m.from, {
+        text: report.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
       console.error("[BROADCAST GC ERROR]", e);
-      return m.reply(res.error(`Terjadi kesalahan saat broadcast: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Terjadi kesalahan saat broadcast: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

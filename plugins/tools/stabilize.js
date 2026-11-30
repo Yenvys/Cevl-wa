@@ -82,7 +82,6 @@ export default {
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-    await m.reply("⏳ Sedang menganalisis guncangan dan menstabilkan video secara natural... Mohon tunggu.");
 
     const id = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
     const tmpDir = os.tmpdir();
@@ -212,13 +211,13 @@ export default {
       const sizeAfter = formatBytes(outBuffer.length);
 
       const caption =
-        `🎬 *VIDEO STABILIZER SUCCESS* ✨\n\n` +
-        `• ⚙️ *Mode:* \`${presetName}\`\n` +
-        `• 🔄 *Smoothing:* \`${isTripod ? "Tripod" : smoothing}\`\n` +
-        `• 📐 *Zoom Crop:* \`${zoom}%\`\n` +
-        (duration > 0 ? `• ⏱️ *Durasi:* \`${formatDuration(duration)}\`\n` : "") +
-        `• 📦 *Ukuran:* \`${sizeBefore} ➔ ${sizeAfter}\`\n\n` +
-        `_Video kini lebih stabil dan nyaman ditonton!_`;
+        `*VIDEO STABILIZER*\n\n` +
+        `> *Mode:* ${presetName}\n` +
+        `> *Smoothing:* ${isTripod ? "Tripod" : smoothing}\n` +
+        `> *Zoom Crop:* ${zoom}%\n` +
+        (duration > 0 ? `> *Durasi:* ${formatDuration(duration)}\n` : "") +
+        `> *Ukuran:* ${sizeBefore} ➔ ${sizeAfter}\n\n` +
+        `_Video berhasil distabilkan._`;
 
       await sock.sendMessage(
         m.from,

@@ -25,6 +25,7 @@ export default {
       );
     }
 
+    const waitMsg = await m.reply("_Sedang mentranskripsikan rekaman suara..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
@@ -37,13 +38,19 @@ export default {
 
       if (!buffer) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Gagal mengunduh rekaman audio."));
+        return sock.sendMessage(m.from, {
+          text: res.error("Gagal mengunduh rekaman audio."),
+          edit: waitMsg.key,
+        });
       }
 
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Kunci API Gemini (GEMINI_API_KEY) belum dikonfigurasi di file .env."));
+        return sock.sendMessage(m.from, {
+          text: res.error("Kunci API Gemini (GEMINI_API_KEY) belum dikonfigurasi di file .env."),
+          edit: waitMsg.key,
+        });
       }
 
       const ai = new GoogleGenAI({ apiKey });
@@ -66,20 +73,29 @@ export default {
 
       if (!transcriptText) {
         await sock.sendMessage(m.from, { react: { text: "⚠️", key: m.key } });
-        return m.reply(res.warn("Tidak ada suara percakapan yang terdeteksi dengan jelas pada rekaman ini."));
+        return sock.sendMessage(m.from, {
+          text: res.warn("Tidak ada suara percakapan yang terdeteksi dengan jelas pada rekaman ini."),
+          edit: waitMsg.key,
+        });
       }
 
       const caption =
-        `🎙️ *TRANSKRIP REKAMAN SUARA*\n\n` +
+        `*TRANSKRIP REKAMAN SUARA*\n\n` +
         `"${transcriptText}"\n\n` +
         `_Ditranskripsikan secara otomatis oleh AI._`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(caption.trim());
+      return sock.sendMessage(m.from, {
+        text: caption.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
       console.error("[TRANSCRIBE ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mentranskripsi audio: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal mentranskripsi audio: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };

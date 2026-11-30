@@ -3,29 +3,29 @@ import * as cheerio from "cheerio";
 import { res } from "../../src/response.js";
 
 export default {
-  cmd: ["mp4upload", "mp4u", "mp4uploaddl"],
+  cmd: ["mp4upload", "mp4up"],
   category: "downloader",
-  desc: "Mengunduh file video langsung dari layanan Mp4Upload",
+  desc: "Mengunduh file video langsung dari tautan Mp4Upload",
   exec: async (m, { sock, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
     const rawInput = (text || quotedText || "").trim();
-    const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?mp4upload\.com\/([a-zA-Z0-9]+)/i);
+    const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?mp4upload\.com\/[a-zA-Z0-9]+/i) || rawInput.match(/https?:\/\/[^\s]+/i);
+    const targetUrl = urlMatch ? urlMatch[0] : rawInput;
 
-    if (!urlMatch || !urlMatch[1]) {
+    if (!targetUrl || !targetUrl.includes("mp4upload.com")) {
       return m.reply(
         res.format(
           m.prefix,
           command,
           "https://www.mp4upload.com/xxxx",
           "Kirim atau reply link Mp4Upload yang ingin diunduh.",
-          "Mp4Upload Downloader"
+          "Mp4Upload Video Downloader"
         )
       );
     }
 
-    const targetUrl = urlMatch[0];
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
@@ -70,7 +70,6 @@ export default {
           "";
       }
 
-      // Fallback regex search on direct player src
       if (!directUrl) {
         const srcMatch = pageRes.data.match(/src:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i);
         if (srcMatch) directUrl = srcMatch[1];
@@ -83,18 +82,14 @@ export default {
 
       const fileName = postData.fname || "video.mp4";
       const caption =
-        `📁 *MP4UPLOAD DOWNLOADER*\n\n` +
-        `• 📄 *Nama:* ${fileName}\n` +
-        `• 🏷️ *Tipe:* Video MP4\n\n` +
-        `⏳ Mengirim video...`;
-
-      await m.reply(caption);
+        `*MP4UPLOAD DOWNLOADER*\n\n` +
+        `> *Nama:* ${fileName}`;
 
       await sock.sendMessage(
         m.from,
         {
           video: { url: directUrl },
-          caption: `🎥 *${fileName}*`,
+          caption,
         },
         { quoted: m }
       );

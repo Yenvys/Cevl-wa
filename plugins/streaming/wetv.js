@@ -18,6 +18,7 @@ export default {
       );
     }
 
+    const waitMsg = await m.reply("_Sedang mencari di WeTV..._");
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
@@ -42,7 +43,6 @@ export default {
         const title = match[2].trim();
         const subtitle = (match[3] || "").trim();
 
-        // Filter out individual trailers/clips to prioritize main titles
         if (!seen.has(title) && !title.startsWith("Trailer EP") && !title.startsWith("EP0") && !title.startsWith("EP1")) {
           seen.add(title);
           items.push({
@@ -56,26 +56,36 @@ export default {
 
       if (items.length === 0) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Serial "*${query}*" tidak ditemukan di WeTV.`));
+        return sock.sendMessage(m.from, {
+          text: res.empty(`Serial "*${query}*" tidak ditemukan di WeTV.`),
+          edit: waitMsg.key,
+        });
       }
 
-      let out = `🎬 *HASIL PENCARIAN WETV: ${query.toUpperCase()}* 🍿\n\n`;
+      let out = `*HASIL PENCARIAN WETV*\n\n`;
+      out += `> *Kata Kunci:* ${query}\n\n`;
       items.slice(0, 6).forEach((item, idx) => {
         out += `*${idx + 1}. ${item.title}*\n`;
         if (item.subtitle && item.subtitle !== item.title) {
-          out += `   📝 ${item.subtitle}\n`;
+          out += `   • Info: ${item.subtitle}\n`;
         }
-        out += `   🔗 Nonton: ${item.url}\n\n`;
+        out += `   • Tautan: ${item.url}\n\n`;
       });
 
-      out += `_Buka tautan untuk menonton langsung di WeTV dengan takarir bahasa Indonesia._`;
+      out += `_Buka tautan untuk menonton langsung di WeTV._`;
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(out.trim());
+      return sock.sendMessage(m.from, {
+        text: out.trim(),
+        edit: waitMsg.key,
+      });
     } catch (e) {
       console.error("[WETV ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mencari di WeTV: ${e.message}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal mencari di WeTV: ${e.message}`),
+        edit: waitMsg.key,
+      });
     }
   },
 };
