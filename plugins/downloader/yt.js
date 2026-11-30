@@ -285,16 +285,6 @@ export default {
               },
             ],
           },
-          {
-            name: "quick_reply",
-            displayText: "🎵 Audio (MP3)",
-            id: `${m.prefix}ytdl ${cleanUrl} -mp3`,
-          },
-          {
-            name: "quick_reply",
-            displayText: "🎬 Video (MP4)",
-            id: `${m.prefix}ytdl ${cleanUrl} -mp4`,
-          },
         ];
 
         // Simpan sesi link agar user juga bisa membalas dengan mengetik 'mp3' atau 'mp4'
