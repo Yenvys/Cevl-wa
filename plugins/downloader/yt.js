@@ -5,17 +5,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
+import yts from "yt-search";
 import { res } from "../../src/response.js";
+import { sendButton } from "../../src/button.js";
+import { OmDownloader } from "../../src/omdown.js";
 
-async function downloadToFile(url, dest) {
-  const writer = fs.createWriteStream(dest);
-  const response = await axios.get(url, { responseType: "stream", maxRedirects: 5 });
-  response.data.pipe(writer);
-  return new Promise((resolve, reject) => {
-    writer.on("finish", resolve);
-    writer.on("error", reject);
-  });
-}
+const omDownloader = new OmDownloader();
+const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
 
 const YT_HEADERS = {
   "content-type": "application/json",
@@ -24,134 +20,381 @@ const YT_HEADERS = {
   "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/148.0.0.0 Safari/537.36",
 };
 
-async function searchYoutube(query) {
-  const { data } = await axios.post(
-    "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
-    { context: { client: { hl: "en", gl: "ID", clientName: "WEB", clientVersion: "2.20260521.00.00", platform: "DESKTOP" } }, query },
-    { headers: YT_HEADERS }
-  );
+const YT_URL_REGEX = /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i;
 
-  const contents = data.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-  return contents.flatMap((s) => s.itemSectionRenderer?.contents || [])
-    .map((item) => item.videoRenderer)
-    .filter(Boolean)
-    .map((v) => ({
-      videoId: v.videoId,
-      title: v.title?.runs?.map((x) => x.text)?.join("") || null,
-      channel: v.ownerText?.runs?.[0]?.text || null,
-      duration: v.lengthText?.simpleText || null,
-      url: `https://youtube.com/watch?v=${v.videoId}`,
-    }));
+async function downloadToFile(url, dest, cookies) {
+  const writer = fs.createWriteStream(dest);
+  const headers = cookies
+    ? {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        Referer: "https://www.omdown.site/id",
+        Cookie: cookies,
+      }
+    : { "User-Agent": "Mozilla/5.0" };
+
+  const response = await axios.get(url, { responseType: "stream", headers, maxRedirects: 5, timeout: 45000 });
+  response.data.pipe(writer);
+  return new Promise((resolve, reject) => {
+    writer.on("finish", resolve);
+    writer.on("error", reject);
+  });
+}
+
+async function searchYoutube(query) {
+  try {
+    const { data } = await axios.post(
+      "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+      { context: { client: { hl: "en", gl: "ID", clientName: "WEB", clientVersion: "2.20260521.00.00", platform: "DESKTOP" } }, query },
+      { headers: YT_HEADERS, timeout: 15000 }
+    );
+
+    const contents = data.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+    const results = contents.flatMap((s) => s.itemSectionRenderer?.contents || [])
+      .map((item) => item.videoRenderer)
+      .filter(Boolean)
+      .map((v) => ({
+        videoId: v.videoId,
+        title: v.title?.runs?.map((x) => x.text)?.join("") || null,
+        channel: v.ownerText?.runs?.[0]?.text || null,
+        duration: v.lengthText?.simpleText || null,
+        url: `https://youtube.com/watch?v=${v.videoId}`,
+      }));
+
+    if (results.length) return results;
+  } catch {}
+
+  const fallbackSearch = await yts(query);
+  return (fallbackSearch.videos || []).map((v) => ({
+    videoId: v.videoId,
+    title: v.title,
+    channel: v.author?.name || "YouTube",
+    duration: v.timestamp || "0:00",
+    url: v.url,
+  }));
 }
 
 async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
-  const apiKey = process.env.JEREXD_API_KEY;
-  if (!apiKey) throw new Error("JEREXD_API_KEY tidak dikonfigurasi di .env");
-  const { data } = await axios.get(`https://api.jerexd.my.id/api/downloader/youtube?apikey=${apiKey}&url=${encodeURIComponent(youtubeUrl)}&format=${targetType}`);
-  const result = data?.result;
-  if (!result?.download) throw new Error("Format media tidak ditemukan dari API.");
+  const apiKey = process.env.JEREXD_API_KEY || "jere_DnweAe3Ogt6N";
+  if (apiKey) {
+    try {
+      const { data } = await axios.get(
+        `https://api.jerexd.my.id/api/downloader/youtube?apikey=${apiKey}&url=${encodeURIComponent(youtubeUrl)}&format=${targetType}`,
+        { timeout: 25000 }
+      );
+      if (data?.status && data.result?.download) {
+        return {
+          type: targetType === "mp3" ? "audio" : "video",
+          title: data.result.title || "YouTube Media",
+          fileUrl: data.result.download,
+        };
+      }
+    } catch (err) {
+      console.warn("[YT] Jerexd API error, using OmDownloader fallback:", err.message);
+    }
+  }
 
-  return {
-    type: targetType === "mp3" ? "audio" : "video",
-    fileName: result.title || "yt_download",
-    fileUrl: result.download,
-  };
+  // Fallback: OmDownloader
+  try {
+    const omRes = await omDownloader.resolve(youtubeUrl);
+    const kind = targetType === "mp3" ? "audio" : "video";
+    const fmt = omRes.formats?.find((f) => f.kind === kind && f.dl);
+    if (fmt?.dl) {
+      return {
+        type: kind,
+        title: omRes.title || "YouTube Media",
+        fileUrl: fmt.dl,
+        cookies: omRes.sessionCookies,
+      };
+    }
+  } catch (err) {
+    console.warn("[YT] OmDownloader fallback error:", err.message);
+  }
+
+  throw new Error("Gagal mengambil media YouTube dari server.");
+}
+
+async function handleDownload(sock, m, videoUrl, targetType = "mp3") {
+  await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+
+  const isAudio = targetType === "mp3";
+  const sentLoading = await sock.sendMessage(
+    m.from,
+    { text: `_Sedang mengunduh ${isAudio ? "Audio (MP3)" : "Video (MP4)"} dari YouTube..._` },
+    { quoted: m }
+  );
+
+  try {
+    const fileData = await fetchDownloadUrl(videoUrl, targetType);
+
+    if (isAudio) {
+      const randomId = crypto.randomBytes(4).toString("hex");
+      const rawFile = path.join(tmpdir(), `yt_raw_${randomId}.mp3`);
+      const readyFile = path.join(tmpdir(), `yt_ready_${randomId}.mp3`);
+
+      try {
+        await downloadToFile(fileData.fileUrl, rawFile, fileData.cookies);
+      } catch (dlErr) {
+        throw new Error(`Gagal mengunduh audio: ${dlErr.message}`);
+      }
+
+      await new Promise((resolve) => {
+        exec(`"${ffmpegPath}" -i "${rawFile}" -b:a 128k -map a "${readyFile}" -y`, async (err) => {
+          const sendPath = err || !fs.existsSync(readyFile) ? rawFile : readyFile;
+          try {
+            await sock.sendMessage(
+              m.from,
+              {
+                audio: fs.readFileSync(sendPath),
+                mimetype: "audio/mpeg",
+                ptt: false,
+                fileName: `${fileData.title || "YouTube_Audio"}.mp3`,
+              },
+              { quoted: m }
+            );
+          } finally {
+            if (fs.existsSync(rawFile)) fs.unlinkSync(rawFile);
+            if (fs.existsSync(readyFile)) fs.unlinkSync(readyFile);
+            resolve();
+          }
+        });
+      });
+    } else {
+      if (fileData.cookies) {
+        const randomId = crypto.randomBytes(4).toString("hex");
+        const videoFile = path.join(tmpdir(), `yt_vid_${randomId}.mp4`);
+        await downloadToFile(fileData.fileUrl, videoFile, fileData.cookies);
+        try {
+          await sock.sendMessage(
+            m.from,
+            {
+              video: fs.readFileSync(videoFile),
+              caption: `🎬 *${fileData.title}*`,
+              mimetype: "video/mp4",
+            },
+            { quoted: m }
+          );
+        } finally {
+          if (fs.existsSync(videoFile)) fs.unlinkSync(videoFile);
+        }
+      } else {
+        await sock.sendMessage(
+          m.from,
+          {
+            video: { url: fileData.fileUrl },
+            caption: `🎬 *${fileData.title}*`,
+            mimetype: "video/mp4",
+          },
+          { quoted: m }
+        );
+      }
+    }
+
+    await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+    await sock.sendMessage(m.from, { delete: sentLoading.key }).catch(() => {});
+  } catch (err) {
+    console.error("[YT_DOWNLOAD_ERR]", err);
+    await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+    await sock.sendMessage(m.from, { text: res.error(`Download Gagal: ${err.message || err}`), edit: sentLoading.key });
+  }
 }
 
 export default {
-  cmd: ["ytdl", "ytsearch"],
+  cmd: ["ytdl", "ytsearch", "yt"],
   category: "downloader",
-  desc: "Mencari video YouTube dan download format MP3/MP4 via reply",
+  desc: "Download video atau audio YouTube (via link dengan tombol / search)",
   exec: async (m, { sock, query, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
     const rawInput = (query || text || quotedText || "").trim();
-    if (!rawInput) return m.reply(res.format(m.prefix, command, "Vivarium", "Kirim atau reply judul/link video YouTube untuk dicari dan diunduh"));
-    query = rawInput;
 
+    if (!rawInput) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          command,
+          [
+            "https://youtu.be/kJQP7kiw5Fk (Download via Link)",
+            "Vivarium (Cari & pilih nomor)",
+          ],
+          "Dapat digunakan dengan 2 cara:\n1. Masukkan / balas link YouTube untuk memilih format MP3/MP4.\n2. Ketik judul video untuk mencari daftar lagu/video.",
+          "YouTube Downloader (Search & Direct Link)"
+        )
+      );
+    }
+
+    // ==========================================
+    // CARA 2: LINK YOUTUBE
+    // ==========================================
+    const linkMatch = rawInput.match(YT_URL_REGEX);
+    if (linkMatch) {
+      const videoId = linkMatch[1];
+      const cleanUrl = `https://www.youtube.com/watch?v=${videoId}`;
+
+      // Cek apakah user langsung menentukan format di parameter (misal: .ytdl <link> -mp3 / -mp4)
+      const isDirectMp3 = /-mp3|mp3|audio/i.test(rawInput.replace(linkMatch[0], ""));
+      const isDirectMp4 = /-mp4|mp4|video/i.test(rawInput.replace(linkMatch[0], ""));
+
+      if (isDirectMp3) {
+        return await handleDownload(sock, m, cleanUrl, "mp3");
+      }
+      if (isDirectMp4) {
+        return await handleDownload(sock, m, cleanUrl, "mp4");
+      }
+
+      // Tampilkan Preview & Tombol Single Select MP3 / MP4
+      await sock.sendMessage(m.from, { react: { text: "🔍", key: m.key } });
+
+      try {
+        const detail = await yts({ videoId });
+        const title = detail.title || "YouTube Video";
+        const channel = detail.author?.name || "YouTube Channel";
+        const duration = detail.timestamp || "0:00";
+        const views = detail.views ? Number(detail.views).toLocaleString("id-ID") : "-";
+        const thumbnail = detail.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+        const bodyText =
+          `> *Judul:* ${title}\n` +
+          `> *Channel:* ${channel}\n` +
+          `> *Durasi:* ${duration}\n` +
+          `> *Penonton:* ${views}\n` +
+          `> *Tautan:* ${cleanUrl}\n\n` +
+          `_Silakan pilih format unduhan melalui tombol di bawah:_`;
+
+        const listButtons = [
+          {
+            name: "single_select",
+            displayText: "Pilih Format Unduhan",
+            sections: [
+              {
+                title: "Format Media",
+                rows: [
+                  {
+                    header: "Audio",
+                    title: "Download Audio (MP3)",
+                    description: "Kualitas audio jernih 128 kbps",
+                    id: `${m.prefix}ytdl ${cleanUrl} -mp3`,
+                  },
+                  {
+                    header: "Video",
+                    title: "Download Video (MP4)",
+                    description: "Kualitas video jernih hingga 720p/1080p",
+                    id: `${m.prefix}ytdl ${cleanUrl} -mp4`,
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            name: "quick_reply",
+            displayText: "🎵 Audio (MP3)",
+            id: `${m.prefix}ytdl ${cleanUrl} -mp3`,
+          },
+          {
+            name: "quick_reply",
+            displayText: "🎬 Video (MP4)",
+            id: `${m.prefix}ytdl ${cleanUrl} -mp4`,
+          },
+        ];
+
+        // Simpan sesi link agar user juga bisa membalas dengan mengetik 'mp3' atau 'mp4'
+        if (!sock.ytdlLinkSession) sock.ytdlLinkSession = {};
+        sock.ytdlLinkSession[m.sender] = {
+          url: cleanUrl,
+          title,
+          expired: Date.now() + 180000,
+        };
+
+        await sendButton(
+          sock,
+          m.from,
+          "*YOUTUBE DOWNLOADER*",
+          bodyText,
+          "Ketik 'mp3' atau 'mp4' untuk download langsung",
+          listButtons,
+          {
+            media: { image: { url: thumbnail } },
+            quoted: m,
+          }
+        );
+
+        return await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+      } catch (metaErr) {
+        console.error("[YT_PREVIEW_ERR]", metaErr);
+        // Fallback jika preview metadata gagal, langsung tawarkan opsi
+        return await handleDownload(sock, m, cleanUrl, "mp3");
+      }
+    }
+
+    // ==========================================
+    // CARA 1: SEARCH YOUTUBE
+    // ==========================================
     const start = Date.now();
-    await m.reply(`_*Searching "${query}" on YouTube... Please wait..*_`);
+    await sock.sendMessage(m.from, { react: { text: "🔍", key: m.key } });
 
     try {
-      const results = await searchYoutube(query);
+      const results = await searchYoutube(rawInput);
       const tracks = results.slice(0, 5);
-      if (!tracks.length) return m.reply(res.empty(`Video "${query}" tidak ditemukan.`));
+      if (!tracks.length) return m.reply(res.empty(`Video "${rawInput}" tidak ditemukan.`));
 
       const speed = ((Date.now() - start) / 1000).toFixed(2);
-      let txt = `*YOUTUBE DOWNLOADER*\n> _Query: "${query}"_\n> Speed: ${speed}s | Total: ${tracks.length}\n\n`;
+      let txt = `*YOUTUBE SEARCH*\n> _Pencarian: "${rawInput}"_\n> Kecepatan: ${speed}s | Total: ${tracks.length}\n\n`;
       tracks.forEach((t, i) => {
         txt += `*${i + 1}. ${t.title} (${t.duration || "Live"})*\n> 👤 *Channel:* ${t.channel}\n`;
       });
-      txt += `\n_📌 *Cara Download:*_\n> Reply *[nomor] -mp3* untuk format *MP3*\n> Reply *[nomor] -mp4* untuk format *MP4*`;
+      txt += `\n_📌 *Cara Download:*_\n> Balas *[nomor] -mp3* untuk format *MP3*\n> Balas *[nomor] -mp4* untuk format *MP4*`;
 
       if (!sock.ytdlSession) sock.ytdlSession = {};
-      sock.ytdlSession[m.sender] = { tracks, expired: Date.now() + 60000, isDone: false };
-      await m.reply(txt);
+      sock.ytdlSession[m.sender] = { tracks, expired: Date.now() + 120000, isDone: false };
+
+      await sock.sendMessage(m.from, { text: txt }, { quoted: m });
+      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (err) {
       console.error("[YT_SEARCH_ERR]", err);
+      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
       await m.reply(res.error);
     }
   },
 
   async after(m, { sock }) {
-    const session = sock.ytdlSession?.[m.sender];
-    if (!session || session.isDone) return;
-
     const input = (m.text || m.body || "").toLowerCase().trim();
-    if (!input || Date.now() > session.expired) {
-      if (Date.now() > session.expired) delete sock.ytdlSession[m.sender];
+    if (!input) return;
+
+    // 1. Cek Sesi Link YouTube (.ytdl <link> lalu balas 'mp3' / 'mp4')
+    const linkSession = sock.ytdlLinkSession?.[m.sender];
+    if (linkSession) {
+      if (Date.now() > linkSession.expired) {
+        delete sock.ytdlLinkSession[m.sender];
+      } else if (["mp3", "-mp3", "audio", "1"].includes(input)) {
+        const url = linkSession.url;
+        delete sock.ytdlLinkSession[m.sender];
+        return await handleDownload(sock, m, url, "mp3");
+      } else if (["mp4", "-mp4", "video", "2"].includes(input)) {
+        const url = linkSession.url;
+        delete sock.ytdlLinkSession[m.sender];
+        return await handleDownload(sock, m, url, "mp4");
+      }
+    }
+
+    // 2. Cek Sesi Search YouTube (.ytdl <query> lalu balas '[nomor] -mp3' / '[nomor] -mp4')
+    const searchSession = sock.ytdlSession?.[m.sender];
+    if (!searchSession || searchSession.isDone) return;
+
+    if (Date.now() > searchSession.expired) {
+      delete sock.ytdlSession[m.sender];
       return;
     }
 
     const args = input.split(" ");
     const index = parseInt(args[0], 10) - 1;
-    const downloadType = args.includes("-mp4") ? "mp4" : "mp3";
+    const downloadType = args.includes("-mp4") || args.includes("mp4") ? "mp4" : "mp3";
 
-    if (!isNaN(index) && index >= 0 && index < session.tracks.length) {
-      const targetTrack = session.tracks[index];
-      session.isDone = true;
+    if (!isNaN(index) && index >= 0 && index < searchSession.tracks.length) {
+      const targetTrack = searchSession.tracks[index];
+      searchSession.isDone = true;
       delete sock.ytdlSession[m.sender];
 
-      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-
-      try {
-        const fileData = await fetchDownloadUrl(targetTrack.url, downloadType);
-
-        if (downloadType === "mp3") {
-          const randomId = crypto.randomBytes(4).toString("hex");
-          const rawFile = path.join(tmpdir(), `raw_${randomId}.mp3`);
-          const compressedFile = path.join(tmpdir(), `ready_${randomId}.mp3`);
-
-          try {
-            await downloadToFile(fileData.fileUrl, rawFile);
-          } catch {
-            await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-            return m.reply(res.error("Gagal mengunduh audio dari server."));
-          }
-
-          exec(`"${ffmpegInstaller.path}" -i "${rawFile}" -b:a 128k -map a "${compressedFile}" -y`, async (err) => {
-            const sendPath = err ? rawFile : compressedFile;
-            await sock.sendMessage(m.from, { audio: fs.readFileSync(sendPath), ptt: false, mimetype: "audio/mpeg" }, { quoted: m });
-            try {
-              if (fs.existsSync(rawFile)) fs.unlinkSync(rawFile);
-              if (fs.existsSync(compressedFile)) fs.unlinkSync(compressedFile);
-            } catch {}
-          });
-        } else {
-          await sock.sendMessage(
-            m.from,
-            { video: { url: fileData.fileUrl }, caption: `🎬 *${targetTrack.title}*`, mimetype: "video/mp4" },
-            { quoted: m }
-          );
-        }
-
-        await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
-      } catch (err) {
-        console.error("[YT_DL_ERR]", err);
-        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        await m.reply(res.error);
-      }
+      return await handleDownload(sock, m, targetTrack.url, downloadType);
     }
   },
 };

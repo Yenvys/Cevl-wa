@@ -1,16 +1,12 @@
-import { createDecipheriv, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import yts from "yt-search";
 import sharp from "sharp";
-import { prepareWAMessageMedia } from "baileys";
+import axios from "axios";
 import { res } from "../../src/response.js";
+import { OmDownloader } from "../../src/omdown.js";
 
-const METADATA_DECRYPTION_KEY = Buffer.from("C5D58EF67A7584E4A29F6C35BBC4EB12", "hex");
-const HEADERS = {
-  "Content-Type": "application/json",
-  Origin: "https://yt.savetube.me",
-  "User-Agent": "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36",
-};
+const omDownloader = new OmDownloader();
 
 const MAX_ORIGINAL_AUDIO_SIZE = 25 * 1024 * 1024;
 const MAX_COMPRESSED_AUDIO_SIZE = 6 * 1024 * 1024;
@@ -22,72 +18,55 @@ const escapeHtml = (text = "") =>
 
 const isYouTubeUrl = (text = "") => /(?:youtube\.com|youtu\.be)/i.test(text);
 
-const extractYouTubeId = (url = "") => {
-  const match = String(url).match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([a-zA-Z0-9_-]{11})/);
-  return match?.[1] || null;
-};
-
-async function fetchJson(url, options = {}) {
-  const response = await fetch(url, options);
-  const data = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(data?.message || `HTTP ${response.status}`);
-  return data;
-}
-
-async function savetube(url, { downloadType = "audio", quality = "128kbps" } = {}) {
-  const videoId = extractYouTubeId(url);
-  if (!videoId) throw new Error("URL YouTube tidak valid");
-
-  const cdnRes = await fetchJson("https://media.savetube.vip/api/random-cdn", { headers: HEADERS });
-  if (!cdnRes?.cdn) throw new Error("CDN SaveTube tidak tersedia");
-
-  const cdn = String(cdnRes.cdn).replace(/^https?:\/\//, "").replace(/\/+$/, "");
-  const info = await fetchJson(`https://${cdn}/v2/info`, {
-    method: "POST",
-    headers: HEADERS,
-    body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${videoId}` }),
-  });
-  if (!info?.data) throw new Error("Metadata SaveTube kosong");
-
-  const encrypted = Buffer.from(info.data, "base64");
-  const decipher = createDecipheriv("aes-128-cbc", METADATA_DECRYPTION_KEY, encrypted.subarray(0, 16));
-  const metadata = JSON.parse(Buffer.concat([decipher.update(encrypted.subarray(16)), decipher.final()]).toString("utf8"));
-  if (!metadata?.key) throw new Error("Key download SaveTube tidak ditemukan");
-
-  const download = await fetchJson(`https://${cdn}/download`, {
-    method: "POST",
-    headers: HEADERS,
-    body: JSON.stringify({ id: videoId, downloadType, quality, key: metadata.key }),
-  });
-  if (!download?.data?.downloadUrl) throw new Error(download?.message || "URL audio tidak tersedia");
-
-  return {
-    title: metadata.title || "Unknown",
-    duration: metadata.durationLabel || "0:00",
-    thumbnail: metadata.thumbnail || "",
-    url: download.data.downloadUrl,
-  };
-}
-
-async function savetubeRetry(url, options = {}, retry = 3) {
-  let lastError;
-  for (let attempt = 1; attempt <= retry; attempt++) {
+async function resolveAudio(videoUrl) {
+  // Engine 1: Jerexd API
+  const apiKey = process.env.JEREXD_API_KEY || "jere_DnweAe3Ogt6N";
+  if (apiKey) {
     try {
-      return await savetube(url, options);
+      const { data } = await axios.get(
+        `https://api.jerexd.my.id/api/downloader/youtube?apikey=${apiKey}&url=${encodeURIComponent(videoUrl)}&format=mp3`,
+        { timeout: 25000 }
+      );
+      if (data?.status && data.result?.download) {
+        const audioRes = await axios.get(data.result.download, {
+          responseType: "arraybuffer",
+          timeout: 45000,
+        });
+        const buffer = Buffer.from(audioRes.data);
+        if (buffer.length > 0 && buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
+          return {
+            buffer,
+            title: data.result.title,
+            duration: data.result.duration,
+            url: data.result.download,
+          };
+        }
+      }
     } catch (err) {
-      lastError = err;
-      if (attempt < retry) await new Promise((r) => setTimeout(r, 1500));
+      console.warn("[PLAY] Jerexd resolver failed, trying OmDownloader:", err.message);
     }
   }
-  throw lastError || new Error("SaveTube gagal");
-}
 
-async function downloadAudioBuffer(url) {
-  const response = await fetch(url, { headers: { "User-Agent": HEADERS["User-Agent"] } });
-  if (!response.ok) throw new Error(`Download audio gagal (${response.status})`);
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (!buffer.length || buffer.length > MAX_ORIGINAL_AUDIO_SIZE) throw new Error("Audio terlalu besar.");
-  return buffer;
+  // Engine 2: OmDownloader
+  try {
+    const data = await omDownloader.resolve(videoUrl);
+    const audioFmt = data.formats?.find((f) => f.kind === "audio" && f.dl);
+    if (audioFmt?.dl) {
+      const buffer = await omDownloader.downloadBuffer(audioFmt.dl, { cookies: data.sessionCookies });
+      if (buffer.length > 0 && buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
+        return {
+          buffer,
+          title: data.title,
+          duration: data.duration,
+          url: audioFmt.dl,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn("[PLAY] OmDownloader resolver failed:", err.message);
+  }
+
+  throw new Error("Gagal mengambil audio dari YouTube. Silakan coba beberapa saat lagi.");
 }
 
 function compressAudio(inputBuffer) {
@@ -124,9 +103,8 @@ function compressAudio(inputBuffer) {
 async function getThumb(url) {
   try {
     if (!url) return Buffer.alloc(0);
-    const resp = await fetch(url);
-    if (!resp.ok) return Buffer.alloc(0);
-    const raw = Buffer.from(await resp.arrayBuffer());
+    const resp = await axios.get(url, { responseType: "arraybuffer", timeout: 15000 });
+    const raw = Buffer.from(resp.data);
     return await sharp(raw).resize(1280, 720, { fit: "cover" }).jpeg({ quality: 90 }).toBuffer();
   } catch {
     return Buffer.alloc(0);
@@ -249,41 +227,79 @@ export default {
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
     const inputQuery = (query || text || quotedText || "").trim();
-    if (!inputQuery) return m.reply(res.format(m.prefix ?? usedPrefix ?? ".", command, "chase atlantic", "Cari judul lagu atau reply/masukkan URL YouTube"));
+    if (!inputQuery) {
+      return m.reply(res.format(m.prefix ?? usedPrefix ?? ".", command, "chase atlantic", "Cari judul lagu atau reply/masukkan URL YouTube"));
+    }
 
     await conn.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
       let input = inputQuery.trim();
+      let vid;
+
       if (!isYouTubeUrl(input)) {
         const search = await yts(input);
-        if (!search?.videos?.length) throw new Error("Lagu tidak ditemukan");
-        input = search.videos[0].url;
+        if (!search?.videos?.length) throw new Error("Lagu tidak ditemukan.");
+        vid = search.videos[0];
+        input = vid.url;
+      } else {
+        const detail = await yts(input);
+        vid = detail?.videos?.[0] || detail;
       }
 
-      const detail = await yts(input);
-      const vid = detail?.videos?.[0];
-      if (!vid) throw new Error("Video YouTube tidak ditemukan");
+      const audio = await resolveAudio(input);
 
-      const thumb = await getThumb(vid.thumbnail);
+      const thumb = await getThumb(vid?.thumbnail);
       let imageSrc = thumb?.length ? `data:image/jpeg;base64,${thumb.toString("base64")}` : "";
 
-      const audio = await savetubeRetry(vid.url || input, { downloadType: "audio", quality: "128kbps" }, 3);
-      const originalBuffer = await downloadAudioBuffer(audio.url);
-      const compressedBuffer = await compressAudio(originalBuffer);
+      let compressedBuffer;
+      try {
+        compressedBuffer = await compressAudio(audio.buffer);
+      } catch (cErr) {
+        console.warn("[PLAY] Compression failed, using original audio buffer:", cErr.message);
+        compressedBuffer = audio.buffer;
+      }
 
       const audioSrc = `data:audio/ogg;base64,${compressedBuffer.toString("base64")}`;
-      if (Buffer.byteLength(audioSrc, "utf8") > MAX_BASE64_AUDIO_SIZE) throw new Error("Audio Base64 terlalu besar.");
 
-      const html = createMusicPlayer({
-        title: audio.title || vid.title,
-        artist: vid.author?.name || "YouTube",
-        duration: audio.duration || vid.timestamp,
-        audioSrc,
-        imageSrc,
-      });
+      if (Buffer.byteLength(audioSrc, "utf8") <= MAX_BASE64_AUDIO_SIZE) {
+        try {
+          const html = createMusicPlayer({
+            title: audio.title || vid?.title,
+            artist: vid?.author?.name || "YouTube",
+            duration: vid?.timestamp || "0:00",
+            audioSrc,
+            imageSrc,
+          });
 
-      await sendMusicPlayer(conn, m.from || m.chat, html);
+          await sendMusicPlayer(conn, m.from || m.chat, html);
+          await conn.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+          return;
+        } catch (playerErr) {
+          console.warn("[PLAY] Interactive player failed, fallback to audio message:", playerErr.message);
+        }
+      }
+
+      // Fallback: Kirim audio langsung dengan kartu metadata YouTube
+      await conn.sendMessage(
+        m.from || m.chat,
+        {
+          audio: audio.buffer,
+          mimetype: "audio/mpeg",
+          fileName: `${(audio.title || vid?.title || "audio").slice(0, 50)}.mp3`,
+          contextInfo: {
+            externalAdReply: {
+              title: (audio.title || vid?.title || "YouTube Audio").slice(0, 60),
+              body: vid?.author?.name || "YouTube",
+              thumbnailUrl: vid?.thumbnail || "",
+              sourceUrl: vid?.url || input,
+              mediaType: 2,
+            },
+          },
+        },
+        { quoted: m }
+      );
+
       await conn.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (error) {
       console.error("[PLAY ERROR]", error);

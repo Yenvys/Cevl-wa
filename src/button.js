@@ -1,3 +1,5 @@
+import { prepareWAMessageMedia } from "baileys";
+
 const BTN_MAPPERS = {
   quick_reply: (b) => ({
     name: "quick_reply",
@@ -34,12 +36,34 @@ export const sendButton = async (
   body,
   footer,
   buttons = [],
+  options = {}
 ) => {
   try {
     const isGroup = jid.endsWith("@g.us");
     const processedButtons = buttons
       .map((b) => BTN_MAPPERS[b.name]?.(b))
       .filter(Boolean);
+
+    let header = { title: title || "", hasMediaAttachment: false };
+
+    if (options.media?.image) {
+      try {
+        const mediaInput = typeof options.media.image === "string" ? { url: options.media.image } : options.media.image;
+        const mediaAttachment = await prepareWAMessageMedia(
+          { image: mediaInput },
+          { upload: sock.waUploadToServer }
+        );
+        if (mediaAttachment?.imageMessage) {
+          header = {
+            title: title || "",
+            hasMediaAttachment: true,
+            imageMessage: mediaAttachment.imageMessage,
+          };
+        }
+      } catch (mediaErr) {
+        console.warn("[BUTTON MEDIA ATTACH ERR]", mediaErr.message);
+      }
+    }
 
     const interactivePayload = {
       viewOnceMessage: {
@@ -49,7 +73,7 @@ export const sendButton = async (
             deviceListMetadataVersion: 2,
           },
           interactiveMessage: {
-            header: { title: title || "", hasMediaAttachment: false },
+            header,
             body: { text: body || "" },
             footer: { text: footer || "" },
             nativeFlowMessage: {
@@ -87,6 +111,7 @@ export const sendButton = async (
     await sock.relayMessage(jid, interactivePayload, {
       messageId: msgId,
       additionalNodes,
+      ...(options.quoted ? { quoted: options.quoted } : {}),
     });
     return msgId;
   } catch (err) {
@@ -99,11 +124,24 @@ export const sendButton = async (
           return `• *${b.displayText}* -> Link: ${b.url}`;
         if (b.name === "cta_copy")
           return `• *${b.displayText}* -> Salin: ${b.id}`;
+        if (b.name === "single_select") {
+          const rows = (b.sections || []).flatMap((s) => s.rows || []);
+          return rows.map((r) => `• *${r.title}* -> ketik: ${r.id}`).join("\n");
+        }
         return `• *${b.displayText}*`;
       });
-      return await sock.sendMessage(jid, {
-        text: `*${title || "INFO"}*\n\n${body}\n\n${fallback.join("\n")}\n\n_${footer || ""}_`,
-      });
+      const textMsg = `*${title || "INFO"}*\n\n${body}\n\n${fallback.join("\n")}\n\n_${footer || ""}_`;
+      if (options.media?.image) {
+        return await sock.sendMessage(
+          jid,
+          {
+            image: typeof options.media.image === "string" ? { url: options.media.image } : options.media.image,
+            caption: textMsg,
+          },
+          { quoted: options.quoted }
+        );
+      }
+      return await sock.sendMessage(jid, { text: textMsg }, { quoted: options.quoted });
     } catch (fe) {
       console.error("[BUTTON FALLBACK ERROR]", fe);
     }
