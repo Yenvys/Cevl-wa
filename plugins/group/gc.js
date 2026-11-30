@@ -2,7 +2,7 @@ import { getGroupSettings, updateGroupSettings } from "../../src/database.js";
 import { res } from "../../src/response.js";
 
 export default {
-  cmd: ["gc", "open", "close", "promote", "up", "demote", "down", "antilink", "welcome", "goodbye"],
+  cmd: ["gc", "open", "close", "promote", "up", "demote", "down", "welcome", "goodbye"],
   category: "grup",
   desc: "Pusat kendali pengaturan dan administrasi grup",
   exec: async (m, { sock, args, query, command }) => {

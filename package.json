@@ -11,6 +11,7 @@
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@google/genai": "^1.42.0",
+    "archiver": "^8.0.0",
     "axios": "^1.13.6",
     "baileys": "npm:@whiskeysockets/baileys@latest",
     "better-sqlite3": "^12.6.2",

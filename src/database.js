@@ -47,6 +47,13 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_contact_whitelist ON contacts(is_whitelist);
 `);
 
+try {
+  db.exec(`ALTER TABLE group_settings ADD COLUMN antidelete INTEGER DEFAULT 0`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE group_settings ADD COLUMN antilinkall INTEGER DEFAULT 0`);
+} catch {}
+
 // Pre-compiled statements for high-throughput performance
 const stmts = {
   getContact: db.prepare("SELECT pushname, lid, is_whitelist FROM contacts WHERE jid = ?"),
@@ -80,6 +87,8 @@ const GROUP_FIELDS = {
   goodbyeText: "goodbye_text",
   whitelist: "is_whitelist",
   antilink: "antilink",
+  antilinkall: "antilinkall",
+  antidelete: "antidelete",
   autoclose: "auto_close",
 };
 for (const [key, col] of Object.entries(GROUP_FIELDS)) {
@@ -139,6 +148,8 @@ export function getGroupSettings(jid) {
     goodbye: row.goodbye === 1,
     isWhitelist: row.is_whitelist === 1,
     antilink: row.antilink === 1,
+    antilinkall: row.antilinkall === 1,
+    antidelete: row.antidelete === 1,
     autoClose: row.auto_close === 1,
     welcomeText: row.welcome_text,
     goodbyeText: row.goodbye_text,

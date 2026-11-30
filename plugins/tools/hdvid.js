@@ -6,7 +6,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { downloadMediaMessage } from "baileys";
+import axios from "axios";
+import FormData from "form-data";
 import { res } from "../../src/response.js";
+import { getKyzzzUrl } from "../../src/kyzzz.js";
 
 const execFileAsync = promisify(execFile);
 const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
@@ -32,9 +35,9 @@ const baseHeaders = (ua) => ({
 });
 
 async function jsonRequest(url, options) {
-  const res = await fetch(url, options);
-  const text = await res.text();
-  if (!res.ok) throw new Error(`${options?.method || "GET"} -> ${res.status} ${text.slice(0, 300)}`);
+  const response = await fetch(url, options);
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${options?.method || "GET"} -> ${response.status} ${text.slice(0, 300)}`);
   try {
     return JSON.parse(text);
   } catch {
@@ -106,14 +109,14 @@ async function enhanceVideoAI(videoBuffer, resolution = "2k") {
     targetRes: targetRes.toUpperCase(),
     duration: "Auto",
     resolution: targetRes.toUpperCase(),
-    engine: "Cloud AI Model",
+    engine: "Cloud AI Model (Engine Lama)",
   };
 }
 
 async function getVideoInfo(filePath) {
   try {
-    const res = await execFileAsync(ffmpegPath, ["-i", filePath]).catch((err) => err);
-    const text = (res.stderr || "") + (res.stdout || "");
+    const resInfo = await execFileAsync(ffmpegPath, ["-i", filePath]).catch((err) => err);
+    const text = (resInfo.stderr || "") + (resInfo.stdout || "");
     const durMatch = text.match(/Duration:\s*(\d+):(\d+):([\d\.]+)/);
     const duration = durMatch
       ? parseInt(durMatch[1]) * 3600 + parseInt(durMatch[2]) * 60 + parseFloat(durMatch[3])
@@ -160,26 +163,46 @@ async function enhanceVideoLocal(videoBuffer, resolution = "2k") {
     targetW = Math.max(2, Math.round(targetW / 2) * 2);
     targetH = Math.max(2, Math.round(targetH / 2) * 2);
 
-    const vf = [
-      "hqdn3d=1.2:1.2:3:3",
-      `scale=${targetW}:${targetH}:flags=lanczos+accurate_rnd`,
+    const filterComplex = [
+      `scale=${targetW}:${targetH}:flags=lanczos`,
       "unsharp=5:5:0.8:5:5:0.0",
-      "eq=contrast=1.03:brightness=0.01:saturation=1.05",
+      "eq=contrast=1.05:saturation=1.05:brightness=0.01",
+      "hqdn3d=1.5:1.5:4:4",
     ].join(",");
 
-    await execFileAsync(ffmpegPath, [
-      "-y", "-i", inputPath, "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
-      "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outputPath,
-    ]);
+    const ffmpegArgs = [
+      "-y",
+      "-i",
+      inputPath,
+      "-vf",
+      filterComplex,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "fast",
+      "-crf",
+      "18",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-movflags",
+      "+faststart",
+      outputPath,
+    ];
 
-    const resultBuffer = await fs.readFile(outputPath);
+    await execFileAsync(ffmpegPath, ffmpegArgs);
+    const outputBuffer = await fs.readFile(outputPath);
+
     return {
-      buffer: resultBuffer,
+      buffer: outputBuffer,
       originalRes: `${origWidth}x${origHeight}`,
       targetRes: `${targetW}x${targetH}`,
-      duration: duration ? `${Math.round(duration)}s` : "N/A",
+      duration: `${duration ? duration.toFixed(1) + " detik" : "N/A"}`,
       resolution: resolution.toUpperCase(),
-      engine: "Lanczos3 + Detail Enhancer",
+      engine: "FFmpeg Lanczos HQ Upscaler (Engine Lama)",
     };
   } finally {
     await fs.unlink(inputPath).catch(() => {});
@@ -187,43 +210,86 @@ async function enhanceVideoLocal(videoBuffer, resolution = "2k") {
   }
 }
 
-export default {
-  cmd: ["hdvid", "hdvi", "hdvideo", "enhancevideo"],
-  category: "tools",
-  desc: "Meningkatkan resolusi serta ketajaman kualitas video (Video HD Enhancer)",
+// Engine Baru: Fast Kyzzz Cloud Enhancer
+async function enhanceVideoKyzzz(videoBuffer) {
+  const form = new FormData();
+  form.append("file", videoBuffer, { filename: "input.mp4", contentType: "video/mp4" });
 
-  exec: async (m, { sock, args, handler, command }) => {
-    const log = handler?.log || console;
+  const apiUrl = getKyzzzUrl("/api/tools/hdvid");
+  const resApi = await axios.post(apiUrl, form, {
+    headers: { ...form.getHeaders() },
+    responseType: "arraybuffer",
+    timeout: 120000,
+  });
+
+  const contentType = resApi.headers["content-type"] || "";
+  if (contentType.includes("application/json")) {
+    const json = JSON.parse(Buffer.from(resApi.data).toString("utf-8"));
+    const outUrl = json.video_url || json.url || json.result;
+    if (outUrl && typeof outUrl === "string" && outUrl.startsWith("http")) {
+      const getVid = await axios.get(outUrl, { responseType: "arraybuffer", timeout: 60000 });
+      return {
+        buffer: Buffer.from(getVid.data),
+        engine: "Kyzzz Fast Cloud API (Engine Baru)",
+        resolution: "HD 1080p",
+      };
+    }
+    throw new Error(json.message || "Gagal memproses video via API Kyzzz.");
+  }
+
+  return {
+    buffer: Buffer.from(resApi.data),
+    engine: "Kyzzz Fast Cloud API (Engine Baru)",
+    resolution: "HD 1080p",
+  };
+}
+
+export default {
+  cmd: ["hdvid", "enhancevid", "hdvideo"],
+  category: "tools",
+  desc: "Meningkatkan resolusi serta kejernihan video (Pilihan Engine Lama / Baru)",
+
+  exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
-    const mime = (q.msg || q).mimetype || q.mimetype || "";
+    const mime = (q.msg || q).mimetype || "";
 
     if (!/video/.test(mime)) {
       return m.reply(
-        res.format(
-          m.prefix,
-          command,
-          [
-            "",
-            "4k (Ultra HD 4K)",
-            "hd (Standard 1080p)",
-            "ai (AI Cloud Enhancer)",
-          ],
-          "Kirim atau reply video dengan opsi resolusi yang diinginkan",
-          "Meningkatkan resolusi serta ketajaman kualitas video (Video HD Enhancer)",
-        ),
+        `🎬 *HD VIDEO ENHANCER (Dua Pilihan Engine)* 🪄\n\n` +
+        `Kirim atau reply video dengan perintah:\n` +
+        `• *${m.prefix + command} lama* atau *${m.prefix + command} v1* (Engine Lama: Ultra HD AI & FFmpeg Lanczos 2K/4K)\n` +
+        `• *${m.prefix + command} baru* atau *${m.prefix + command} v2* (Engine Baru: Kyzzz Fast Cloud HD)\n\n` +
+        `*Contoh:* Balas video dengan \`${m.prefix + command} baru\``
       );
     }
 
     const inputParam = args.join(" ").toLowerCase();
-    const isAI = inputParam.includes("ai");
-    const resolution = inputParam.includes("4k") ? "4k" : /hd|1080|720/.test(inputParam) ? "hd" : "2k";
+
+    // Jika user belum memilih engine lama atau baru
+    const isLama = /lama|v1|old|4k|2k|ai|local/.test(inputParam);
+    const isBaru = /baru|v2|new|fast|kyzzz/.test(inputParam);
+
+    if (!isLama && !isBaru) {
+      return m.reply(
+        `🎬 *PILIHAN ENGINE HD VIDEO*\n\n` +
+        `Silakan pilih engine peningkatan kualitas video yang kamu inginkan:\n\n` +
+        `1️⃣ *Engine Lama (AI Ultra HD & FFmpeg)*\n` +
+        `   Ketik: \`${m.prefix + command} lama\` atau \`${m.prefix + command} 4k\`\n` +
+        `   _Kelebihan: Resolusi hingga 2K/4K, filter ketajaman detail tinggi._\n\n` +
+        `2️⃣ *Engine Baru (Kyzzz Fast Cloud)*\n` +
+        `   Ketik: \`${m.prefix + command} baru\` atau \`${m.prefix + command} v2\`\n` +
+        `   _Kelebihan: Proses cloud cepat, optimal untuk video sedang._\n\n` +
+        `_Balas video ini kembali dengan pilihan di atas ya!_`
+      );
+    }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
+    const selectedEngineName = isBaru ? "Engine Baru (Kyzzz Fast Cloud)" : "Engine Lama (AI/FFmpeg Ultra HD)";
     const sentLoading = await sock.sendMessage(
       m.from,
-      { text: `_Mengunduh berkas video dan mempersiapkan upscaling ke *${resolution.toUpperCase()}*..._` },
-      { quoted: m },
+      { text: `_Mengunduh video dan memproses via *${selectedEngineName}*..._` },
+      { quoted: m }
     );
 
     try {
@@ -231,7 +297,7 @@ export default {
         (await q.download?.()) ||
         (await downloadMediaMessage(
           { key: m.quoted ? { id: m.quoted.id, remoteJid: m.from } : m.key, message: q.message || q },
-          "buffer",
+          "buffer"
         ).catch(() => null));
 
       if (!mediaBuffer?.length) {
@@ -241,24 +307,27 @@ export default {
         });
       }
 
-      await sock.sendMessage(m.from, {
-        text: `_Memproses upscaling video [ *${resolution.toUpperCase()}* ]${isAI ? " via AI Cloud..." : "..."}_`,
-        edit: sentLoading.key,
-      });
-
       let result;
-      let aiFallback = false;
 
-      if (isAI) {
+      if (isBaru) {
         try {
-          result = await enhanceVideoAI(mediaBuffer, resolution);
-        } catch (aiErr) {
-          log.warn?.(`[HDVID] Cloud AI gagal (${aiErr.message}), dialihkan ke Local FFmpeg.`);
-          aiFallback = true;
-          result = await enhanceVideoLocal(mediaBuffer, resolution);
+          result = await enhanceVideoKyzzz(mediaBuffer);
+        } catch (errBaru) {
+          console.warn("[HDVID] Engine baru gagal, fallback ke Engine Lama:", errBaru.message);
+          result = await enhanceVideoLocal(mediaBuffer, "2k");
         }
       } else {
-        result = await enhanceVideoLocal(mediaBuffer, resolution);
+        const resolution = inputParam.includes("4k") ? "4k" : /hd|1080|720/.test(inputParam) ? "hd" : "2k";
+        const isAI = inputParam.includes("ai");
+        if (isAI) {
+          try {
+            result = await enhanceVideoAI(mediaBuffer, resolution);
+          } catch (aiErr) {
+            result = await enhanceVideoLocal(mediaBuffer, resolution);
+          }
+        } else {
+          result = await enhanceVideoLocal(mediaBuffer, resolution);
+        }
       }
 
       if (!result?.buffer) throw new Error("Output video kosong.");
@@ -268,23 +337,23 @@ export default {
         {
           video: result.buffer,
           caption:
-            `*VIDEO UPSCALED [ ${result.resolution} ]*\n\n` +
-            `> 📐 *Resolusi:* ${result.originalRes} ➔ ${result.targetRes}\n` +
-            `> ⏱ *Durasi:* ${result.duration}\n` +
-            `> ⚙ *Engine:* ${result.engine}` +
-            (aiFallback ? `\n> 💡 _(Limit Cloud AI penuh, dialihkan ke Local HD Engine)_` : ""),
+            `✨ *VIDEO UPSCALED [ ${result.resolution || "HD"} ]*\n\n` +
+            (result.originalRes ? `> 📐 *Resolusi:* ${result.originalRes} ➔ ${result.targetRes}\n` : "") +
+            (result.duration ? `> ⏱ *Durasi:* ${result.duration}\n` : "") +
+            `> ⚙ *Engine:* ${result.engine}\n\n` +
+            `_Video sukses ditingkatkan ke kualitas jernih!_`,
           mimetype: "video/mp4",
         },
-        { quoted: m },
+        { quoted: m }
       );
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
       return await sock.sendMessage(m.from, {
-        text: `_Selesai diproses dalam resolusi ${result.resolution}!_`,
+        text: `_Selesai diproses dengan ${result.engine}!_`,
         edit: sentLoading.key,
       });
     } catch (e) {
-      log.error?.("HDVID_ERR", e.message || e);
+      console.error("[HDVID ERROR]", e);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
       return sock.sendMessage(m.from, { text: `*Upscale Error:*\n\`\`\`${e.message || e}\`\`\``, edit: sentLoading.key });
     }

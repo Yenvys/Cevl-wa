@@ -14,7 +14,7 @@ import {
 } from "./database.js";
 import { serialize } from "./serialize.js";
 import { config } from "../config.js";
-import { groupCache, saveViewOnceMessage } from "./helper.js";
+import { groupCache, saveViewOnceMessage, getRawMessageFromStoreById, getMessageFromStoreById } from "./helper.js";
 import { runDefender } from "./defender.js";
 
 const formatDuration = (ms) => {
@@ -302,6 +302,58 @@ export class Handler {
       if (upsert.type !== "notify") return;
 
       for (const rawMsg of upsert.messages) {
+        // Antidelete check: protocol revocation (pesan ditarik)
+        const proto = rawMsg.message?.protocolMessage;
+        if (proto && (proto.type === 0 || proto.type === "REVOKE")) {
+          try {
+            const targetId = proto.key?.id;
+            const fromJid = rawMsg.key?.remoteJid;
+            if (targetId && fromJid?.endsWith("@g.us")) {
+              const settings = await getGroupSettings(fromJid);
+              if (settings?.antidelete) {
+                const deletedRaw = getRawMessageFromStoreById(targetId);
+                const deletedContent = deletedRaw?.message || getMessageFromStoreById(targetId);
+                if (deletedContent) {
+                  const sender = deletedRaw?.key?.participant || deletedRaw?.participant || rawMsg.key?.participant || "";
+                  const senderNum = sender.split("@")[0].replace(/[^0-9]/g, "");
+                  const textContent =
+                    deletedContent.conversation ||
+                    deletedContent.extendedTextMessage?.text ||
+                    deletedContent.imageMessage?.caption ||
+                    deletedContent.videoMessage?.caption ||
+                    "";
+
+                  const headerMsg = [
+                    "╭─── ୨୧ PESAN TERHAPUS TERDETEKSI ୨୧ ───╮",
+                    "│ ૮₍˶ᵔ ᵕ ᵔ˶₎ა anti delete recovery!",
+                    "╰──────────────────────────────────────╯",
+                    "",
+                    `👤 *Pengirim:* @${senderNum || "Member"}`,
+                    `🕒 *Waktu:* ${new Date().toLocaleTimeString("id-ID")}`,
+                  ];
+
+                  if (textContent) {
+                    headerMsg.push("", "💬 *Isi Pesan:*", textContent);
+                  }
+
+                  headerMsg.push("", "──────── ୨୧ ────────", `© ${config.botName || "Cevl"}`);
+
+                  await sock.sendMessage(
+                    fromJid,
+                    {
+                      text: headerMsg.join("\n"),
+                      mentions: sender ? [sender] : [],
+                    },
+                    { quoted: rawMsg }
+                  );
+                }
+              }
+            }
+          } catch (errAntidelete) {
+            console.error("[ANTIDELETE HANDLER ERROR]", errAntidelete);
+          }
+        }
+
         if (!rawMsg.message || rawMsg.message.protocolMessage) continue;
 
         const m = await serialize(sock, rawMsg);
