@@ -1,13 +1,22 @@
 import { downloadContentFromMessage, downloadMediaMessage } from "baileys";
 import { res } from "../../src/response.js";
 import {
-  store,
-  viewOnceCache,
   getViewOnceFromStoreById,
   getRawMessageFromStoreById,
   getMessageFromStoreById,
   toBuffer,
 } from "../../src/helper.js";
+
+/**
+ * CATATAN PROTOKOL WHATSAPP (2024/2025):
+ * Fitur View Once dari aplikasi resmi WhatsApp saat ini dibatasi oleh kebijakan server Meta Multi-Device:
+ * Server WhatsApp tidak lagi mengirimkan payload encrypted media maupun mediaKey
+ * ke perangkat tertaut / web companion (Baileys/WA Web), melainkan hanya stub <unavailable type="view_once" />.
+ *
+ * Implementasi di bawah ini tetap dipertahankan untuk:
+ * 1. Mendekripsi pesan View Once yang dikirim melalui WhatsApp modifikasi (seperti GBWA/YoWA) yang masih menyertakan mediaKey.
+ * 2. Menjaga kompatibilitas jika protokol pengiriman diubah atau diperbarui oleh Meta di masa mendatang.
+ */
 
 function extractMediaFromObject(obj) {
   if (!obj || typeof obj !== "object") return null;
@@ -63,20 +72,16 @@ export default {
 
     const stanzaId = m.quoted.id || m.quoted.key?.id;
 
-    const vo = getViewOnceFromStoreById(stanzaId);
-    const raw = getRawMessageFromStoreById(stanzaId);
-    const storeMsg = getMessageFromStoreById(stanzaId);
-
     const candidates = [
-      { name: "viewOnceCache.message", obj: vo?.message },
-      { name: "viewOnceCache.rawMessage", obj: vo?.rawMessage },
-      { name: "store.rawMessages.message", obj: raw?.message },
-      { name: "store.rawMessages", obj: raw },
-      { name: "store.messages", obj: storeMsg },
-      { name: "m.quoted.message", obj: m.quoted.message },
-      { name: "m.quoted.msg", obj: m.quoted.msg },
-      { name: "m.quoted.fakeObj.message", obj: m.quoted.fakeObj?.message },
-    ].filter((c) => Boolean(c.obj));
+      getViewOnceFromStoreById(stanzaId)?.message,
+      getViewOnceFromStoreById(stanzaId)?.rawMessage,
+      getRawMessageFromStoreById(stanzaId)?.message,
+      getRawMessageFromStoreById(stanzaId),
+      getMessageFromStoreById(stanzaId),
+      m.quoted.message,
+      m.quoted.msg,
+      m.quoted.fakeObj?.message,
+    ].filter(Boolean);
 
     const isAllZeros = (buf) => {
       if (!buf) return false;
@@ -84,94 +89,33 @@ export default {
       return b && b.length === 32 && b.every((byte) => byte === 0);
     };
 
-    const debugItems = [];
     let mediaData = null;
-    let chosenSource = null;
-
     for (const cand of candidates) {
-      const extracted = extractMediaFromObject(cand.obj);
-      if (!extracted || !extracted.node) {
-        debugItems.push({
-          source: cand.name,
-          status: "Bukan media / tidak bisa di-ekstrak",
-        });
-        continue;
-      }
+      const extracted = extractMediaFromObject(cand);
+      if (!extracted || !extracted.node) continue;
 
       const node = extracted.node;
-      const mk = node.mediaKey ? toBuffer(node.mediaKey) : null;
-      const sha = node.fileSha256 ? toBuffer(node.fileSha256) : null;
-      const hasKey = Boolean(mk && mk.length > 0);
+      const hasKey = Boolean(node.mediaKey);
       const hasUrl = Boolean(node.url || node.directPath);
-      const isStub = isAllZeros(sha);
-
-      debugItems.push({
-        source: cand.name,
-        type: extracted.type,
-        fullType: extracted.fullType,
-        mediaKey: hasKey ? `${mk.length} B` : "TIDAK ADA",
-        url: Boolean(node.url),
-        directPath: Boolean(node.directPath),
-        isStub,
-        fileSha256: sha ? (isStub ? "32 ZERO (STUB QUOTE)" : `${sha.toString("hex").slice(0, 8)}...`) : "TIDAK ADA",
-      });
+      const isStub = isAllZeros(node.fileSha256);
 
       // Prioritas 1: Memiliki mediaKey valid, URL/path, dan hash bukan stub 32 nol
-      if (hasKey && hasUrl && !isStub && !mediaData) {
+      if (hasKey && hasUrl && !isStub) {
         mediaData = extracted;
-        chosenSource = cand.name;
         break;
       }
       // Prioritas 2: Memiliki mediaKey dan bukan stub
       if (hasKey && !isStub && !mediaData) {
         mediaData = extracted;
-        chosenSource = cand.name;
       } else if (!mediaData) {
         mediaData = extracted;
-        chosenSource = cand.name;
       }
     }
 
-    const buildDebugText = () => {
-      const recentKeys = Array.from(viewOnceCache.keys()).slice(-5);
-      const recentStoreKeys = Array.from(store.messages.keys()).slice(-5);
-      return [
-        `\n\n📋 *[DEBUG INFO VIEW ONCE]*`,
-        `• *Target ID:* \`${stanzaId}\``,
-        `• *From Me:* \`${Boolean(m.quoted.fromMe)}\``,
-        `• *Quoted Type:* \`${m.quoted.type || m.quoted.mtype || "unknown"}\``,
-        `• *isViewOnce:* \`${Boolean(m.quoted.isViewOnce)}\``,
-        ``,
-        `🗄️ *Status Penyimpanan Bot:*`,
-        `• *viewOnceCache:* ${vo ? "✅ ADA" : "❌ TIDAK ADA"} (Total: ${viewOnceCache.size})`,
-        `  _5 ID Terakhir Cache:_ ${recentKeys.length ? recentKeys.map((k) => `\`${k}\``).join(", ") : "kosong"}`,
-        `• *store.messages:* ${storeMsg ? "✅ ADA" : "❌ TIDAK ADA"} (Total: ${store.messages.size})`,
-        `  _5 ID Terakhir Store:_ ${recentStoreKeys.length ? recentStoreKeys.map((k) => `\`${k}\``).join(", ") : "kosong"}`,
-        ``,
-        `🔍 *Kandidat Media Dievaluasi:*`,
-        ...debugItems.map((d, i) =>
-          `*${i + 1}. [${d.source}]*` +
-          (d.status
-            ? ` -> ${d.status}`
-            : `\n   - Tipe: \`${d.fullType}\`` +
-              `\n   - MediaKey: ${d.mediaKey}` +
-              `\n   - URL: ${d.url ? "✅" : "❌"} | DirectPath: ${d.directPath ? "✅" : "❌"}` +
-              `\n   - Hash: ${d.fileSha256}`)
-        ),
-        chosenSource ? `\n🎯 *Sumber Terpilih:* \`${chosenSource}\`` : "",
-      ].filter(Boolean).join("\n");
-    };
-
-    console.log(`[RVO_DEBUG] Invoked for stanzaId: ${stanzaId}`);
-    console.log(`[RVO_DEBUG] Candidates evaluated:`, JSON.stringify(debugItems, null, 2));
-
     if (!mediaData || !mediaData.node) {
-      const debugText = buildDebugText();
-      console.warn("[RVO_DEBUG] Format media tidak dikenali:\n" + debugText);
       return m.reply(
         res.warn(
-          "Pesan yang di-reply bukan merupakan media sekali lihat (View Once) atau format media tidak dikenali." +
-          debugText
+          "Pesan yang di-reply bukan merupakan media sekali lihat (View Once) atau format media tidak dikenali."
         )
       );
     }
@@ -185,27 +129,20 @@ export default {
 
     // Validasi apakah kunci dekripsi dan URL media tersedia
     if (!node.mediaKey || (!node.url && !node.directPath)) {
-      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
-      const debugText = buildDebugText();
-      console.warn("[RVO_DEBUG] Validasi mediaKey/URL gagal:\n" + debugText);
-
-      const isFromMe = Boolean(m.quoted.fromMe);
-      const explanation = isFromMe
-        ? "> *Penyebab (Pesan dari Nomor Sendiri / fromMe):* Anda me-reply View Once yang dikirim dari nomor HP bot sendiri (`fromMe: true`). Server WhatsApp tidak pernah menyinkronkan kunci dekripsi (`mediaKey`) ke perangkat tertaut (WhatsApp Web/Baileys) untuk pesan View Once milik sendiri.\n"
-        : "> *Penyebab:* Kunci dekripsi (`mediaKey`) tidak tersedia. Server WhatsApp telah memperbarui protokol keamanan Multi-Device: pesan View Once dari aplikasi resmi WhatsApp dikirimkan ke perangkat tertaut (web/bot) sebagai stub `<unavailable type=\"view_once\" />` tanpa menyertakan `mediaKey` dan URL media.\n";
-
+      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
       return m.reply(
         res.warn(
-          `Gagal membongkar pesan View Once!\n\n${explanation}${debugText}`
+          "Gagal membongkar pesan View Once!\n\n" +
+          "> *Penyebab:* Kunci dekripsi (`mediaKey`) tidak tersedia dari server WhatsApp.\n" +
+          "> *Catatan:* Pembaruan server WhatsApp Multi-Device membatasi pengiriman kunci View Once ke perangkat tertaut / bot."
         )
       );
     }
 
-    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => { });
+    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => {});
 
     try {
       let buffer = null;
-      let downloadErr1 = null;
 
       // Cara 1: Unduh langsung via stream downloadContentFromMessage
       try {
@@ -214,34 +151,24 @@ export default {
         for await (const chunk of stream) chunks.push(chunk);
         buffer = Buffer.concat(chunks);
       } catch (errStream) {
-        downloadErr1 = errStream;
-        console.warn("[RVO_DEBUG] downloadContentFromMessage gagal, mencoba fallback downloadMediaMessage...", errStream.message);
-      }
-
-      // Cara 2: Fallback ke downloadMediaMessage Baileys (bisa meminta reupload jika token kadaluarsa)
-      if (!buffer || buffer.length === 0) {
+        // Cara 2: Fallback ke downloadMediaMessage Baileys (bisa meminta reupload jika token kadaluarsa)
         const dummyMsg = {
           key: m.quoted.key || { remoteJid: m.from, id: stanzaId },
           message: { [fullType]: node },
         };
-        try {
-          buffer = await downloadMediaMessage(
-            dummyMsg,
-            "buffer",
-            {},
-            {
-              reuploadRequest: sock?.updateMediaMessage,
-              logger: sock?.logger,
-            }
-          );
-        } catch (errFallback) {
-          console.warn("[RVO_DEBUG] downloadMediaMessage fallback gagal:", errFallback.message);
-          throw new Error(`Stream download: ${downloadErr1?.message || "fail"} | Fallback download: ${errFallback.message}`);
-        }
+        buffer = await downloadMediaMessage(
+          dummyMsg,
+          "buffer",
+          {},
+          {
+            reuploadRequest: sock?.updateMediaMessage,
+            logger: sock?.logger,
+          }
+        );
       }
 
       if (!buffer || buffer.length === 0) {
-        throw new Error("Hasil download media kosong (0 bytes).");
+        throw new Error("Hasil download media kosong.");
       }
 
       const captionText = node.caption ? `*View Once Opened*\n\n${node.caption}` : "*View Once Opened*";
@@ -273,19 +200,11 @@ export default {
         );
       }
 
-      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => { });
-      console.log(`[RVO_DEBUG] Berhasil membongkar View Once (${type}) untuk ID: ${stanzaId}`);
+      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => {});
     } catch (e) {
       console.error("[RVO_ERR]", e);
-      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
-      const debugText = buildDebugText();
-      return m.reply(
-        res.error(
-          `Gagal membongkar View Once: ${e.message || String(e)}\n\n` +
-          `*Stack trace:*\n\`\`\`${(e.stack || "").slice(0, 400)}\`\`\`` +
-          debugText
-        )
-      );
+      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
+      return m.reply(res.error(`Gagal membongkar View Once: ${e.message || String(e)}`));
     }
   },
 };

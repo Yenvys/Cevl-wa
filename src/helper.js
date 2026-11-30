@@ -142,11 +142,8 @@ export function saveViewOnceMessage(msg) {
     const existing = viewOnceCache.get(msg.key.id);
     const existingMedia = existing?.message?.imageMessage || existing?.message?.videoMessage || existing?.message?.audioMessage || existing?.message?.documentMessage || existing?.message;
     if (existingMedia?.mediaKey && (!mediaNode || !mediaNode.mediaKey)) {
-      console.log(`[VO_SAVE] Skip overwrite id=${msg.key.id} (existing has mediaKey, new does not)`);
       return;
     }
-
-    console.log(`[VO_SAVE] Cached VO id=${msg.key.id}, fromMe=${msg.key.fromMe}, media=${mediaNode ? Object.keys(target).join(",") : "unknown"}, hasKey=${Boolean(mediaNode?.mediaKey)}, hasUrl=${Boolean(mediaNode?.url || mediaNode?.directPath)}`);
 
     viewOnceCache.set(msg.key.id, {
       id: msg.key.id,
