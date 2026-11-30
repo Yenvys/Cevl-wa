@@ -188,12 +188,17 @@ export default {
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
       const debugText = buildDebugText();
       console.warn("[RVO_DEBUG] Validasi mediaKey/URL gagal:\n" + debugText);
+
+      const isFromMe = Boolean(m.quoted.fromMe);
+      const explanation = isFromMe
+        ? "> *Penyebab Khusus (Pesan dari Nomor Sendiri / fromMe):* Anda me-reply View Once yang dikirim dari nomor HP bot sendiri (`fromMe: true`). Berdasarkan protokol keamanan WhatsApp Multi-Device, server WhatsApp **tidak pernah mengirimkan `mediaKey`** ke perangkat tertaut (WhatsApp Web/Bot) untuk View Once milik sendiri.\n" +
+          "> *Solusi:* Fitur `.rvo` bekerja untuk pesan View Once yang dikirim oleh **orang lain / nomor lain** ke bot atau grup. Silakan tes dengan mengirim View Once dari akun/nomor WhatsApp lain!"
+        : "> *Penyebab:* Pesan ini masuk saat bot sedang offline / restart, atau WhatsApp menyensor kunci dekripsi (`mediaKey`) pada kutipan pesan.\n" +
+          "> *Solusi:* Bot hanya dapat membuka View Once yang diterima ketika bot dalam kondisi aktif/online di chat.";
+
       return m.reply(
         res.warn(
-          "Gagal membongkar pesan View Once!\n\n" +
-          "> *Penyebab:* Pesan ini masuk saat bot sedang offline / restart, atau mediaKey disensor oleh server WhatsApp pada kutipan pesan.\n" +
-          "> *Solusi:* Bot hanya dapat membuka View Once yang diterima ketika bot dalam kondisi aktif/online di chat." +
-          debugText
+          `Gagal membongkar pesan View Once!\n\n${explanation}${debugText}`
         )
       );
     }
