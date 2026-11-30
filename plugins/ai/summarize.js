@@ -9,12 +9,20 @@ const MODEL = config.geminiModel || "gemini-2.0-flash";
 export default {
   cmd: ["summarize", "ringkas", "rangkum", "summary"],
   category: "ai",
-  desc: "Meringkas teks panjang, artikel, atau URL website menggunakan kecerdasan buatan",
-  exec: async (m, { sock, text, command }) => {
+  desc: "Meringkas teks panjang, artikel, atau URL website menggunakan kecerdasan buatan (Gemini AI)",
+  exec: async (m, { sock, text, query, args, command }) => {
     const quotedText = m.quoted
-      ? m.quoted.text || m.quoted.caption || m.quoted.msg?.text || m.quoted.msg?.caption || ""
+      ? m.quoted.text ||
+        m.quoted.caption ||
+        m.quoted.description ||
+        m.quoted.msg?.text ||
+        m.quoted.msg?.caption ||
+        m.quoted.msg?.conversation ||
+        ""
       : "";
-    let content = (text || quotedText || "").trim();
+
+    const rawInput = (query || text || args?.join(" ") || m.query || "").trim();
+    let content = rawInput || quotedText;
 
     if (!content) {
       return m.reply(
@@ -31,7 +39,7 @@ export default {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      // Jika input berupa URL, fetch konten artikelnya terlebih dahulu
+      // Jika input berupa atau mengandung URL, scrape konten artikelnya
       const urlMatch = content.match(/https?:\/\/[^\s]+/i);
       let pageTitle = "";
       if (urlMatch) {
@@ -47,10 +55,12 @@ export default {
           pageTitle = $("title").first().text().trim();
           $("script, style, noscript, nav, footer, header").remove();
           const extractedText = $("article, main, body").text().replace(/\s+/g, " ").trim();
-          if (extractedText.length > 100) {
-            content = `[Judul Halaman: ${pageTitle}]\n\n[Isi Teks Halaman]:\n${extractedText.slice(0, 8000)}`;
+          if (extractedText.length > 80) {
+            content = `[Sumber URL: ${urlMatch[0]}]\n[Judul Artikel: ${pageTitle}]\n\n[Konten Teks]:\n${extractedText.slice(0, 9000)}`;
           }
-        } catch {}
+        } catch (fetchErr) {
+          console.warn("[SUMMARIZE FETCH WARN]", fetchErr.message);
+        }
       }
 
       const apiKey = process.env.GEMINI_API_KEY;
@@ -61,10 +71,11 @@ export default {
 
       const ai = new GoogleGenAI({ apiKey });
       const prompt =
-        `Kamu adalah asisten perangkum profesional. Ringkaslah teks atau artikel berikut ke dalam poin-poin penting yang padat, terstruktur rapi, jelas, dan mudah dipahami dalam Bahasa Indonesia.\n\n` +
-        `Format keluaran:\n` +
-        `• Poin utama / kesimpulan umum\n` +
-        `• Poin-poin penting (gunakan bullet point •)\n\n` +
+        `Kamu adalah asisten perangkum profesional. Buatlah rangkuman yang padat, rapi, dan mudah dipahami dalam Bahasa Indonesia dari teks/artikel berikut.\n\n` +
+        `Format struktur output:\n` +
+        `• *Intisari Utama*: 1-2 kalimat ringkasan inti\n` +
+        `• *Poin-Poin Penting*: Daftar poin kunci (gunakan simbol •)\n` +
+        `• *Kesimpulan Singkat*: 1 kalimat penutup\n\n` +
         `Teks yang akan dirangkum:\n${content}`;
 
       const aiRes = await ai.models.generateContent({

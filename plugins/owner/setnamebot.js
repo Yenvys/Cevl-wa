@@ -6,11 +6,11 @@ import { config } from "../../config.js";
 export default {
   cmd: ["setnamebot", "setbotname", "setnamabot"],
   category: "owner",
-  desc: "Mengubah nama tampilan bot di profil dan konfigurasi",
-  exec: async (m, { sock, text, command }) => {
+  desc: "Mengubah nama tampilan bot di profil WhatsApp dan konfigurasi",
+  exec: async (m, { sock, text, query, args, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
 
-    const input = (text || "").trim();
+    const input = (query || text || args?.join(" ") || m.query || (m.quoted ? m.quoted.text : "") || "").trim();
     if (!input) {
       return m.reply(
         res.format(
@@ -34,14 +34,15 @@ export default {
 
       const configPath = path.join(process.cwd(), "config.js");
       if (fs.existsSync(configPath)) {
-        let content = fs.readFileSync(configPath, "utf-8");
-        content = content.replace(/botName:\s*["'][^"']*["']/, `botName: "${input.replace(/"/g, '\\"')}"`);
-        fs.writeFileSync(configPath, content, "utf-8");
+        let fileContent = fs.readFileSync(configPath, "utf-8");
+        fileContent = fileContent.replace(/botName:\s*["'][^"']*["']/, `botName: "${input.replace(/"/g, '\\"')}"`);
+        fs.writeFileSync(configPath, fileContent, "utf-8");
       }
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return m.reply(res.success(`Nama bot berhasil diperbarui menjadi:\n*${input}*`));
+      return m.reply(res.success(`Nama bot berhasil diperbarui menjadi:\n> *${input}*`));
     } catch (e) {
+      console.error("[SETNAMEBOT ERROR]", e);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
       return m.reply(res.error(`Gagal mengubah nama bot: ${e.message || e}`));
     }

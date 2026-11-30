@@ -5,13 +5,15 @@ export default {
   cmd: ["google", "googlesearch", "gsearch", "gnews"],
   category: "search",
   desc: "Pencarian informasi dan berita Google",
-  exec: async (m, { sock, text, command }) => {
-    if (!text) {
+  exec: async (m, { sock, text, query, args, command }) => {
+    const queryText = (query || text || args?.join(" ") || m.query || "").trim();
+
+    if (!queryText) {
       return m.reply(
         res.format(
           m.prefix,
           command,
-          "Berita teknologi terbaru",
+          "teknologi AI terbaru",
           "Ketik kata kunci yang ingin dicari di Google.",
           "Pencarian Google & Berita"
         )
@@ -21,20 +23,19 @@ export default {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const searchRes = await GoogleSearch(text.trim());
+      const searchRes = await GoogleSearch(queryText);
 
       if (!searchRes.status || !searchRes.results || searchRes.results.length === 0) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(`❌ Tidak ditemukan hasil untuk *"${text}"*.`);
+        return m.reply(res.error(`Tidak ditemukan hasil untuk "*${queryText}*".`));
       }
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
 
-      const items = searchRes.results.slice(0, 10);
+      const items = searchRes.results.slice(0, 8);
       let caption = `🌐 *GOOGLE SEARCH RESULTS*\n\n`;
-      caption += `🔎 *Query:* ${text}\n`;
-      caption += `📊 *Ditemukan:* ${searchRes.results.length} hasil\n\n`;
-      caption += `──────────────────\n\n`;
+      caption += `🔎 *Query:* ${queryText}\n`;
+      caption += `📊 *Total Hasil:* ${searchRes.results.length} ditemukan\n\n`;
 
       items.forEach((item, idx) => {
         caption += `*${idx + 1}. ${item.resource_title}*\n`;
@@ -45,8 +46,9 @@ export default {
 
       return m.reply(caption.trim());
     } catch (e) {
+      console.error("[GOOGLE ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Terjadi kesalahan saat mencari di Google: ${e.message || String(e)}`));
+      return m.reply(res.error(`Terjadi kesalahan saat mencari di Google: ${e.message}`));
     }
   },
 };

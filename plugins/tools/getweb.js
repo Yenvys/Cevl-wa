@@ -12,8 +12,10 @@ export default {
   cmd: ["getweb", "cloneweb", "ripweb", "downloadweb"],
   category: "tools",
   desc: "Menyerap (clone) HTML dan aset web lalu dikemas menjadi berkas ZIP",
-  exec: async (m, { sock, args, command }) => {
-    if (!args[0]) {
+  exec: async (m, { sock, args, query, text, command }) => {
+    const rawTarget = (args?.[0] || query || text || (m.quoted ? m.quoted.text : "") || "").trim();
+
+    if (!rawTarget) {
       return m.reply(
         res.format(
           m.prefix,
@@ -25,27 +27,34 @@ export default {
       );
     }
 
-    let targetUrl = args[0].trim();
+    const match = rawTarget.match(/https?:\/\/[^\s]+/i);
+    let targetUrl = match ? match[0] : rawTarget;
     if (!/^https?:\/\//i.test(targetUrl)) {
       targetUrl = "https://" + targetUrl;
     }
 
+    let domainName = "website";
+    try {
+      domainName = new URL(targetUrl).hostname.replace(/[^a-zA-Z0-9.-]/g, "_");
+    } catch {
+      return m.reply(res.warn("URL yang dimasukkan tidak valid. Harap periksa kembali."));
+    }
+
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
-    const domainName = new URL(targetUrl).hostname.replace(/[^a-zA-Z0-9.-]/g, "_");
     const zipPath = path.join(os.tmpdir(), `${domainName}_${Date.now()}.zip`);
 
     try {
       const resp = await axios.get(targetUrl, {
         headers: {
           "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         },
         timeout: 25000,
       });
 
-      const html = resp.data;
+      const html = typeof resp.data === "string" ? resp.data : JSON.stringify(resp.data, null, 2);
       const $ = cheerio.load(html);
 
       const output = fs.createWriteStream(zipPath);
@@ -93,13 +102,20 @@ export default {
       const fileBuffer = await fs.promises.readFile(zipPath);
       const sizeMb = (fileBuffer.length / (1024 * 1024)).toFixed(2);
 
+      const caption =
+        `📦 *WEB CLONE SELESAI*\n\n` +
+        `• 🌐 *Domain:* \`${domainName}\`\n` +
+        `• 🔗 *Target:* ${targetUrl}\n` +
+        `• 📁 *Ukuran Berkas:* ${sizeMb} MB\n\n` +
+        `_Arsip ZIP berisi file index.html dan seluruh aset halaman._`;
+
       await sock.sendMessage(
         m.from,
         {
           document: fileBuffer,
           mimetype: "application/zip",
           fileName: `${domainName}.zip`,
-          caption: `📦 *Web Clone Selesai:* \`${domainName}\`\nUkuran: *${sizeMb} MB*`,
+          caption: caption.trim(),
         },
         { quoted: m }
       );
@@ -108,7 +124,7 @@ export default {
     } catch (err) {
       console.error("[GETWEB ERROR]", err);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.error(`Gagal mengunduh aset website: ${err.message}`));
+      return m.reply(res.error(`Gagal menyerap aset website: ${err.message}`));
     } finally {
       if (fs.existsSync(zipPath)) {
         await fs.promises.unlink(zipPath).catch(() => {});

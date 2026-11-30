@@ -492,6 +492,7 @@ export class Handler {
               command: cmdName,
               args: m.args,
               query: m.query,
+              text: m.query,
               isAdmin: m.isAdmin,
               isBotAdmin: m.isBotAdmin,
               isOwner: m.isOwner,
