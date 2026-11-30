@@ -5,7 +5,7 @@ const omDownloader = new OmDownloader();
 const NEWSLETTER_JID = "120363401731165846@newsletter";
 
 export default {
-  cmd: ["ig", "igdl", "reels", "instagram"],
+  cmd: ["instagram", "igdl", "reels", "ig"],
   category: "downloader",
   desc: "Download video/foto dari Instagram (reel/post/tv)",
   exec: async (m, { sock, query, command }) => {

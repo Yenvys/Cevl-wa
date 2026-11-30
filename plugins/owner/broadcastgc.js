@@ -11,7 +11,7 @@ function getSettings() {
     if (fs.existsSync(SETTINGS_FILE)) {
       return JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
     }
-  } catch {}
+  } catch { }
   return { excluded: [] };
 }
 
@@ -53,8 +53,8 @@ export default {
           const status = isExcluded ? "[Dikecualikan]" : "[Aktif Siaran]";
           const memberCount = g.participants?.length || 0;
           out += `*${idx + 1}. ${g.subject || "Tanpa Nama"}*\n`;
-          out += `   > JID: \`${g.id}\`\n`;
-          out += `   > Member: ${memberCount} | Status: ${status}\n\n`;
+          out += `> JID: \`${g.id}\`\n`;
+          out += `> Member: ${memberCount} | Status: ${status}\n\n`;
         });
 
         out += `_Gunakan \`${m.prefix + command} toggle <nomor/JID>\` untuk mengaktifkan/mengecualikan grup._`;

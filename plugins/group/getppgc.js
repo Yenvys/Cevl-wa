@@ -2,7 +2,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["getppgc"],
-  category: "grup",
+  category: "group",
   desc: "Ambil foto profil grup saat ini",
   exec: async (m, { sock }) => {
     if (!m.isGroup) return m.reply(res.group);

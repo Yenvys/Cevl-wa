@@ -3,7 +3,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["swgc"],
-  category: "grup",
+  category: "group",
   desc: "Mengirim ulang pesan atau media ke dalam grup (status whatsapp)",
   exec: async (m, { sock, query }) => {
     if (!m.isGroup) return m.reply(res.group);

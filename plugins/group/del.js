@@ -2,7 +2,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["del", "delete"],
-  category: "grup",
+  category: "group",
   desc: "Hapus pesan di grup (reply pesan yang ingin dihapus)",
   exec: async (m, { sock }) => {
     if (!m.isGroup) return m.reply(res.group);

@@ -2,7 +2,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["hidetag", "ht", "pengumuman"],
-  category: "grup",
+  category: "group",
   desc: "Tag semua member secara tersembunyi (Admin/Owner)",
   exec: async (m, { sock, args }) => {
     if (!m.isGroup) return m.reply(res.group);

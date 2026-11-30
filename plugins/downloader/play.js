@@ -241,7 +241,7 @@ async function sendMusicPlayer(conn, targetJid, html) {
 
 export default {
   cmd: ["play", "playsf"],
-  category: "download",
+  category: "downloader",
   desc: "Putar lagu YouTube dengan player interaktif",
   exec: async (m, { sock, query, text, command, usedPrefix }) => {
     const conn = sock || m.conn;

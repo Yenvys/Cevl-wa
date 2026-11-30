@@ -33,7 +33,7 @@ async function fallbackTiktokDL(url) {
 
 export default {
   cmd: ["tiktok", "tt", "ttdl"],
-  category: "download",
+  category: "downloader",
   desc: "Download TikTok Video / Photo Slideshow",
   exec: async (m, { sock, query, command }) => {
     const urlMatch = (query || "").match(/(https?:\/\/[^\s]+)/i);

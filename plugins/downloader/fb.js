@@ -48,7 +48,7 @@ async function fallbackFbDownloader(url) {
 }
 
 export default {
-  cmd: ["fb", "facebook", "fesnuk"],
+  cmd: ["facebook", "fb", "fesnuk"],
   category: "downloader",
   desc: "Download video Facebook (Reels, Watch, Post)",
   exec: async (m, { sock, query, command }) => {

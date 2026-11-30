@@ -78,7 +78,7 @@ function setupParticipantListener(sock) {
 
 export default {
   cmd: ["antikudeta", "kudeta"],
-  category: "grup",
+  category: "group",
   desc: "Sistem keamanan anti-kudeta dan anti-kickall grup",
 
   exec: async (m) => {

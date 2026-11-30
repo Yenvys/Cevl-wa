@@ -2,7 +2,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["add", "tambah"],
-  category: "grup",
+  category: "group",
   desc: "Menambahkan member ke grup",
   exec: async (m, { sock, command }) => {
     if (!m.isGroup) return m.reply(res.group);

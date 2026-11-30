@@ -3,7 +3,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["pin", "sematkan", "unpin", "lepassemat"],
-  category: "grup",
+  category: "group",
   desc: "Sematkan (pin) atau lepas sematan (unpin) pesan di obrolan grup",
 
   exec: async (m, { sock, command, args }) => {

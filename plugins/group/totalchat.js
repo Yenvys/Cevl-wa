@@ -3,7 +3,7 @@ import { getGroupMessages } from "../../src/database.js";
 
 export default {
   cmd: ["totalchat", "tc", "topchat"],
-  category: "grup",
+  category: "group",
   desc: "Melihat klasemen total pesan (chat) member di grup",
   exec: async (m, { sock }) => {
     if (!m.isGroup) return m.reply(res.group);

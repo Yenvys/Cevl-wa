@@ -60,7 +60,7 @@ async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
 
 export default {
   cmd: ["ytdl", "ytsearch"],
-  category: "download",
+  category: "downloader",
   desc: "Mencari video YouTube dan download format MP3/MP4 via reply",
   exec: async (m, { sock, query, command }) => {
     if (!query) return m.reply(res.format(m.prefix, command, "Vivarium"));

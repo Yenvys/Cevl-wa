@@ -3,7 +3,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["setppgc", "setppgroup"],
-  category: "grup",
+  category: "group",
   desc: "Ganti foto profil grup (Admin Only)",
   exec: async (m, { sock, isAdmin, isBotAdmin, command }) => {
     if (!m.isGroup) return m.reply(res.group);

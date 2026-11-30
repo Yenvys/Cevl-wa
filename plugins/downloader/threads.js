@@ -3,7 +3,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["threads", "thread", "threadsmate"],
-  category: "download",
+  category: "downloader",
   desc: "Download media (video/photo/GIF) dari Threads",
   exec: async (m, { sock, query, command }) => {
     if (!query) return m.reply(res.format(m.prefix, command, "https://www.threads.net/..."));

@@ -3,7 +3,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["autoclose", "ac"],
-  category: "grup",
+  category: "group",
   desc: "Pengaturan grup untuk fitur Auto Close / Open",
   exec: async (m, { args, command, handler }) => {
     if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);

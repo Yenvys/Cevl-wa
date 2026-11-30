@@ -11,7 +11,7 @@ const isOwnerJid = (jid) => {
 
 export default {
   cmd: ["kick", "tendang", "kickall", "kicksemua", "ratain"],
-  category: "grup",
+  category: "group",
   desc: "Mengeluarkan member atau semua member non-admin dari grup",
 
   exec: async (m, { sock, command }) => {

@@ -3,7 +3,7 @@ import { res } from "../../src/response.js";
 
 export default {
   cmd: ["gc", "open", "close", "promote", "up", "demote", "down", "welcome", "goodbye"],
-  category: "grup",
+  category: "group",
   desc: "Pusat kendali pengaturan dan administrasi grup",
   exec: async (m, { sock, args, query, command }) => {
     if (!m.isGroup) return m.reply(res.group);
