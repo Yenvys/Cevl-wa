@@ -21,6 +21,7 @@ const YT_HEADERS = {
 };
 
 const YT_URL_REGEX = /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i;
+const SESSION_TIMEOUT_MS = 3 * 60 * 1000; // Batas waktu sesi 3 menit
 
 async function downloadToFile(url, dest, cookies) {
   const writer = fs.createWriteStream(dest);
@@ -113,15 +114,33 @@ async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
   throw new Error("Gagal mengambil media YouTube dari server.");
 }
 
-async function handleDownload(sock, m, videoUrl, targetType = "mp3") {
+async function handleDownload(sock, m, videoUrl, targetType = "mp3", previewKey = null) {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
   const isAudio = targetType === "mp3";
-  const sentLoading = await sock.sendMessage(
-    m.from,
-    { text: `_Sedang mengunduh ${isAudio ? "Audio (MP3)" : "Video (MP4)"} dari YouTube..._` },
-    { quoted: m }
-  );
+  let statusKey = null;
+
+  // Edit pesan preview jika tersedia, agar tidak menambah pesan baru yang harus didelete
+  if (previewKey) {
+    try {
+      await sock.sendMessage(m.from, {
+        text: `_Sedang mengunduh ${isAudio ? "Audio (MP3)" : "Video (MP4)"} dari YouTube..._`,
+        edit: previewKey,
+      });
+      statusKey = previewKey;
+    } catch {
+      statusKey = null;
+    }
+  }
+
+  // Jika tidak ada previewKey atau gagal diedit, kirim pesan status baru yang nantinya akan DIEDIT (bukan didelete)
+  if (!statusKey) {
+    statusKey = await sock.sendMessage(
+      m.from,
+      { text: `_Sedang mengunduh ${isAudio ? "Audio (MP3)" : "Video (MP4)"} dari YouTube..._` },
+      { quoted: m }
+    );
+  }
 
   try {
     const fileData = await fetchDownloadUrl(videoUrl, targetType);
@@ -190,11 +209,23 @@ async function handleDownload(sock, m, videoUrl, targetType = "mp3") {
     }
 
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-    await sock.sendMessage(m.from, { delete: sentLoading.key }).catch(() => {});
+
+    // Edit teks status menjadi selesai (tanpa mengirim pesan baru atau delete message)
+    if (statusKey) {
+      await sock.sendMessage(m.from, {
+        text: `_✅ Selesai mengunduh ${isAudio ? "Audio (MP3)" : "Video (MP4)"}: *${fileData.title || "YouTube Media"}*_`,
+        edit: statusKey.key || statusKey,
+      }).catch(() => {});
+    }
   } catch (err) {
     console.error("[YT_DOWNLOAD_ERR]", err);
     await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-    await sock.sendMessage(m.from, { text: res.error(`Download Gagal: ${err.message || err}`), edit: sentLoading.key });
+    if (statusKey) {
+      await sock.sendMessage(m.from, {
+        text: res.error(`Download Gagal: ${err.message || err}`),
+        edit: statusKey.key || statusKey,
+      }).catch(() => {});
+    }
   }
 }
 
@@ -235,14 +266,32 @@ export default {
       const isDirectMp3 = /-mp3|mp3|audio/i.test(rawInput.replace(linkMatch[0], ""));
       const isDirectMp4 = /-mp4|mp4|video/i.test(rawInput.replace(linkMatch[0], ""));
 
-      if (isDirectMp3) {
-        return await handleDownload(sock, m, cleanUrl, "mp3");
-      }
-      if (isDirectMp4) {
-        return await handleDownload(sock, m, cleanUrl, "mp4");
+      if (isDirectMp3 || isDirectMp4) {
+        const linkSession = sock.ytdlLinkSession?.[m.sender];
+        let previewKey = null;
+
+        if (linkSession) {
+          // Validasi batas waktu 3 menit
+          if (Date.now() > linkSession.expired) {
+            delete sock.ytdlLinkSession[m.sender];
+            return m.reply(res.warn("Sesi unduhan telah kedaluwarsa (batas waktu 3 menit). Silakan kirim tautan YouTube kembali."));
+          }
+          // Validasi sesi 1x pakai
+          if (linkSession.isUsed) {
+            delete sock.ytdlLinkSession[m.sender];
+            return m.reply(res.warn("Sesi unduhan ini sudah tidak valid karena telah digunakan sebelumnya. Silakan kirim tautan baru."));
+          }
+
+          linkSession.isUsed = true;
+          previewKey = linkSession.previewKey;
+          delete sock.ytdlLinkSession[m.sender]; // Langsung hapus sesi setelah 1x digunakan
+        }
+
+        const targetFormat = isDirectMp3 ? "mp3" : "mp4";
+        return await handleDownload(sock, m, cleanUrl, targetFormat, previewKey);
       }
 
-      // Tampilkan Preview & Tombol Single Select MP3 / MP4
+      // Tampilkan Preview & 1 Tombol Menu Single Select MP3 / MP4
       await sock.sendMessage(m.from, { react: { text: "🔍", key: m.key } });
 
       try {
@@ -287,15 +336,7 @@ export default {
           },
         ];
 
-        // Simpan sesi link agar user juga bisa membalas dengan mengetik 'mp3' atau 'mp4'
-        if (!sock.ytdlLinkSession) sock.ytdlLinkSession = {};
-        sock.ytdlLinkSession[m.sender] = {
-          url: cleanUrl,
-          title,
-          expired: Date.now() + 180000,
-        };
-
-        await sendButton(
+        const msgId = await sendButton(
           sock,
           m.from,
           "*YOUTUBE DOWNLOADER*",
@@ -308,10 +349,20 @@ export default {
           }
         );
 
+        // Simpan sesi link 1x pakai dengan batas waktu 3 menit
+        if (!sock.ytdlLinkSession) sock.ytdlLinkSession = {};
+        sock.ytdlLinkSession[m.sender] = {
+          url: cleanUrl,
+          title,
+          previewKey: msgId ? { id: msgId, remoteJid: m.from, fromMe: true } : null,
+          expired: Date.now() + SESSION_TIMEOUT_MS,
+          isUsed: false,
+        };
+
         return await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
       } catch (metaErr) {
         console.error("[YT_PREVIEW_ERR]", metaErr);
-        // Fallback jika preview metadata gagal, langsung tawarkan opsi
+        // Fallback jika preview metadata gagal, langsung download
         return await handleDownload(sock, m, cleanUrl, "mp3");
       }
     }
@@ -335,7 +386,7 @@ export default {
       txt += `\n_📌 *Cara Download:*_\n> Balas *[nomor] -mp3* untuk format *MP3*\n> Balas *[nomor] -mp4* untuk format *MP4*`;
 
       if (!sock.ytdlSession) sock.ytdlSession = {};
-      sock.ytdlSession[m.sender] = { tracks, expired: Date.now() + 120000, isDone: false };
+      sock.ytdlSession[m.sender] = { tracks, expired: Date.now() + SESSION_TIMEOUT_MS, isDone: false };
 
       await sock.sendMessage(m.from, { text: txt }, { quoted: m });
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
@@ -353,16 +404,29 @@ export default {
     // 1. Cek Sesi Link YouTube (.ytdl <link> lalu balas 'mp3' / 'mp4')
     const linkSession = sock.ytdlLinkSession?.[m.sender];
     if (linkSession) {
+      // Validasi waktu kedaluwarsa 3 menit
       if (Date.now() > linkSession.expired) {
         delete sock.ytdlLinkSession[m.sender];
-      } else if (["mp3", "-mp3", "audio", "1"].includes(input)) {
-        const url = linkSession.url;
+        return m.reply(res.warn("Sesi unduhan telah kedaluwarsa (batas waktu 3 menit). Silakan kirim tautan YouTube kembali."));
+      }
+      // Validasi sesi 1x pakai
+      if (linkSession.isUsed) {
         delete sock.ytdlLinkSession[m.sender];
-        return await handleDownload(sock, m, url, "mp3");
+        return m.reply(res.warn("Sesi unduhan ini sudah tidak valid karena telah digunakan sebelumnya. Silakan kirim tautan baru."));
+      }
+
+      if (["mp3", "-mp3", "audio", "1"].includes(input)) {
+        linkSession.isUsed = true;
+        const url = linkSession.url;
+        const previewKey = linkSession.previewKey;
+        delete sock.ytdlLinkSession[m.sender]; // Sesi langsung hangus setelah dipilih
+        return await handleDownload(sock, m, url, "mp3", previewKey);
       } else if (["mp4", "-mp4", "video", "2"].includes(input)) {
+        linkSession.isUsed = true;
         const url = linkSession.url;
-        delete sock.ytdlLinkSession[m.sender];
-        return await handleDownload(sock, m, url, "mp4");
+        const previewKey = linkSession.previewKey;
+        delete sock.ytdlLinkSession[m.sender]; // Sesi langsung hangus setelah dipilih
+        return await handleDownload(sock, m, url, "mp4", previewKey);
       }
     }
 
@@ -382,7 +446,7 @@ export default {
     if (!isNaN(index) && index >= 0 && index < searchSession.tracks.length) {
       const targetTrack = searchSession.tracks[index];
       searchSession.isDone = true;
-      delete sock.ytdlSession[m.sender];
+      delete sock.ytdlSession[m.sender]; // 1x pakai, langsung dihapus
 
       return await handleDownload(sock, m, targetTrack.url, downloadType);
     }
