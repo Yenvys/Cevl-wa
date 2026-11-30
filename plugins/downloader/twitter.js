@@ -7,11 +7,11 @@ export default {
   cmd: ["twitter", "twit", "x", "xdl"],
   category: "downloader",
   desc: "Mengunduh media video atau gambar dari postingan Twitter / X",
-  exec: async (m, { sock, text, command }) => {
+  exec: async (m, { sock, query, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
-    const rawInput = (text || quotedText || "").trim();
+    const rawInput = (query || text || quotedText || "").trim();
     const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?(?:twitter\.com|x\.com)\/[^\s]+/i) || rawInput.match(/https?:\/\/[^\s]+/i);
     const targetUrl = urlMatch ? urlMatch[0] : rawInput;
 

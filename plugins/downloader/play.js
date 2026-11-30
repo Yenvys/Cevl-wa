@@ -245,8 +245,11 @@ export default {
   desc: "Putar lagu YouTube dengan player interaktif",
   exec: async (m, { sock, query, text, command, usedPrefix }) => {
     const conn = sock || m.conn;
-    const inputQuery = query || text;
-    if (!inputQuery?.trim()) return m.reply(res.format(m.prefix ?? usedPrefix ?? ".", command, "chase atlantic", "Cari judul lagu atau masukkan URL YouTube"));
+    const quotedText = m.quoted
+      ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
+      : "";
+    const inputQuery = (query || text || quotedText || "").trim();
+    if (!inputQuery) return m.reply(res.format(m.prefix ?? usedPrefix ?? ".", command, "chase atlantic", "Cari judul lagu atau reply/masukkan URL YouTube"));
 
     await conn.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 

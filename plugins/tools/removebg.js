@@ -1,12 +1,11 @@
-import axios from "axios";
-import FormData from "form-data";
 import { downloadMediaMessage } from "baileys";
 import { res } from "../../src/response.js";
+import { removeBackground } from "../../src/scrape/backgroundremover.js";
 
 export default {
   cmd: ["removebg", "nobg", "hapusbg"],
   category: "tools",
-  desc: "Menghapus background (latar belakang) foto secara otomatis",
+  desc: "Menghapus background (latar belakang) foto secara otomatis (u2net / backgroundremover)",
   exec: async (m, { sock, command }) => {
     const q = m.quoted || m;
     const mime = (q.msg || q).mimetype || q.mimetype || "";
@@ -17,13 +16,19 @@ export default {
           m.prefix,
           command,
           "",
-          "Kirim atau balas (reply) foto yang ingin dihapus background-nya.",
-          "Hapus Background Foto Otomatis"
+          "Kirim atau balas (reply) foto yang ingin dihapus latar belakangnya.",
+          "Hapus Background Foto Otomatis (nadermx/backgroundremover)"
         )
       );
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+
+    const sentLoading = await sock.sendMessage(
+      m.from,
+      { text: "_Sedang menghapus latar belakang gambar..._" },
+      { quoted: m }
+    );
 
     try {
       const buffer =
@@ -33,42 +38,32 @@ export default {
           "buffer"
         ).catch(() => null));
 
-      if (!buffer) throw new Error("Gagal mengunduh gambar.");
+      if (!buffer?.length) throw new Error("Gagal mengunduh gambar.");
 
-      const form = new FormData();
-      form.append("image_file", buffer, { filename: "image.png", contentType: mime || "image/png" });
-      form.append("size", "auto");
-
-      const apiKey = process.env.REMOVEBG_KEY || process.env.REMOVE_BG_API_KEY;
-      if (!apiKey) {
-        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error("Kunci API Remove.bg (REMOVEBG_KEY) belum dikonfigurasi di file .env. Dapatkan gratis di https://www.remove.bg/api"));
-      }
-
-      const resp = await axios.post("https://api.remove.bg/v1.0/removebg", form, {
-        headers: {
-          ...form.getHeaders(),
-          "X-Api-Key": apiKey,
-        },
-        responseType: "arraybuffer",
-        timeout: 45000,
-      });
+      const result = await removeBackground(buffer, mime);
 
       await sock.sendMessage(
         m.from,
         {
-          image: Buffer.from(resp.data),
-          caption: "*Latar Belakang Foto Dihapus*",
+          image: result.buffer,
+          caption:
+            `*BACKGROUND REMOVER*\n\n` +
+            `> *Engine:* ${result.engine}\n\n` +
+            `_Latar belakang foto berhasil dihapus._`,
+          mimetype: "image/png",
         },
         { quoted: m }
       );
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+      return await sock.sendMessage(m.from, { delete: sentLoading.key }).catch(() => {});
     } catch (e) {
       console.error("[REMOVE BG ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      const errMsg = e.response?.data ? Buffer.from(e.response.data).toString("utf-8") : e.message;
-      return m.reply(res.error(`Gagal menghapus background: ${errMsg}`));
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal menghapus background: ${e.message || e}`),
+        edit: sentLoading.key,
+      });
     }
   },
 };

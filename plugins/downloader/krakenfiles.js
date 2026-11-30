@@ -6,11 +6,11 @@ export default {
   cmd: ["krakenfiles", "kraken", "krakendl"],
   category: "downloader",
   desc: "Mengunduh file langsung dari tautan Krakenfiles",
-  exec: async (m, { sock, text, command }) => {
+  exec: async (m, { sock, query, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
-    const rawInput = (text || quotedText || "").trim();
+    const rawInput = (query || text || quotedText || "").trim();
     const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?krakenfiles\.com\/view\/[a-zA-Z0-9]+\/file\.html/i) || rawInput.match(/https?:\/\/[^\s]+/i);
     const targetUrl = urlMatch ? urlMatch[0] : rawInput;
 

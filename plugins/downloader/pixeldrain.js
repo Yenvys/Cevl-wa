@@ -12,11 +12,11 @@ export default {
   cmd: ["pixeldrain", "pxl", "pxldl"],
   category: "downloader",
   desc: "Mengunduh file atau video langsung dari tautan Pixeldrain",
-  exec: async (m, { sock, text, command }) => {
+  exec: async (m, { sock, query, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
-    const rawInput = (text || quotedText || "").trim();
+    const rawInput = (query || text || quotedText || "").trim();
     const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?pixeldrain\.com\/(?:u|l)\/([a-zA-Z0-9]+)/i);
 
     if (!urlMatch || !urlMatch[1]) {

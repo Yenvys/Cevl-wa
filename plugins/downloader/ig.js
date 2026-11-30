@@ -8,15 +8,19 @@ export default {
   cmd: ["instagram", "igdl", "reels", "ig"],
   category: "downloader",
   desc: "Download video/foto dari Instagram (reel/post/tv)",
-  exec: async (m, { sock, query, command }) => {
-    const urlMatch = (query || "").match(/(https?:\/\/[^\s]+)/i);
+  exec: async (m, { sock, query, text, command }) => {
+    const quotedText = m.quoted
+      ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
+      : "";
+    const rawInput = (query || text || quotedText || "").trim();
+    const urlMatch = rawInput.match(/(https?:\/\/[^\s]+)/i);
     if (!urlMatch) {
       return m.reply(
         res.format(
           m.prefix,
-          `${command} <url>`,
+          command,
           "https://www.instagram.com/reel/...",
-          "Mendukung reels, post, video, dan carousel/slide foto",
+          "Kirim atau reply link Instagram (reels, post, video, atau carousel slide foto).",
           "Download video/foto dari Instagram"
         )
       );

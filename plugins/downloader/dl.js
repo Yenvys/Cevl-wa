@@ -202,18 +202,25 @@ export default {
   cmd: ["dl", "download", "downloader"],
   category: "downloader",
   desc: "Download media dari berbagai platform (TikTok, IG, YouTube, FB, X, dll.) via OmDown",
-  exec: async (m, { sock, query, command }) => {
-    if (!query) {
+  exec: async (m, { sock, query, text, command }) => {
+    const quotedText = m.quoted
+      ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
+      : "";
+    const rawInput = (query || text || quotedText || "").trim();
+
+    if (!rawInput) {
       return m.reply(
         res.format(
           m.prefix,
-          `${command} <url>`,
+          command,
           "https://vt.tiktok.com/...",
-          "Mendukung TikTok, Instagram, YouTube, Facebook, X/Twitter, Threads, CapCut, dll.",
-          "Download media dari berbagai platform",
+          "Kirim atau reply tautan media (TikTok, IG, YouTube, Facebook, X, Threads, dll.)",
+          "All-in-One Media Downloader"
         )
       );
     }
+
+    query = rawInput;
 
     const parts = query.split(" ");
     const subCommand = parts[0]?.toLowerCase() || "";

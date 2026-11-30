@@ -1,9 +1,9 @@
 import { res } from "../../src/response.js";
 
 export default {
-  cmd: ["groupsetting", "setgc", "grupedit"],
+  cmd: ["groupsetting", "setgc", "editinfo"],
   category: "group",
-  desc: "Mengatur setelan izin pesan atau edit info di grup",
+  desc: "Mengatur izin edit info grup (nama, deskripsi, foto grup)",
   exec: async (m, { sock, args, command }) => {
     if (!m.isGroup) return m.reply(res.group);
     if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);
@@ -11,15 +11,10 @@ export default {
 
     const action = (args[0] || "").toLowerCase();
     const validActions = {
-      announce: "announcement",
-      tutup: "announcement",
-      close: "announcement",
-      not_announce: "not_announcement",
-      buka: "not_announcement",
-      open: "not_announcement",
       locked: "locked",
       kunci: "locked",
       unlocked: "unlocked",
+      buka: "unlocked",
       bukakunci: "unlocked",
     };
 
@@ -30,24 +25,21 @@ export default {
         res.format(
           m.prefix,
           command,
-          ["announce", "not_announce", "locked", "unlocked"],
-          "• announce / tutup: Hanya admin kirim pesan\n• not_announce / buka: Semua member kirim pesan\n• locked / kunci: Hanya admin edit info grup\n• unlocked: Semua member edit info grup",
-          "Pengaturan Akses dan Izin Grup"
+          ["locked", "unlocked"],
+          "• locked / kunci: Hanya admin yang dapat mengedit info grup\n• unlocked / buka: Semua peserta dapat mengedit info grup",
+          "Pengaturan Izin Edit Info Grup"
         )
       );
     }
 
     try {
-      if (selected === "announcement" || selected === "not_announcement") {
-        await sock.groupSettingUpdate(m.from, selected);
-        const desc = selected === "announcement" ? "Hanya admin yang dapat mengirim pesan." : "Semua member dapat mengirim pesan.";
-        return m.reply(res.success(`Setelan obrolan grup berhasil diubah:\n> ${desc}`));
-      } else {
-        await sock.groupSettingUpdate(m.from, selected);
-        const desc = selected === "locked" ? "Hanya admin yang dapat mengedit info grup." : "Semua member dapat mengedit info grup.";
-        return m.reply(res.success(`Setelan info grup berhasil diubah:\n> ${desc}`));
-      }
+      await sock.groupSettingUpdate(m.from, selected);
+      await m.react("✅");
+      const desc = selected === "locked" ? "Hanya admin yang dapat mengedit info grup." : "Semua peserta dapat mengedit info grup.";
+      return m.reply(res.success(`Setelan edit info grup berhasil diubah:\n> ${desc}`));
     } catch (e) {
+      console.error("[GROUPSETTING_ERR]", e);
+      await m.react("❌");
       return m.reply(res.error(`Gagal mengubah setelan grup: ${e.message || e}`));
     }
   },

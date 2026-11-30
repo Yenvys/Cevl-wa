@@ -6,11 +6,11 @@ export default {
   cmd: ["mp4upload", "mp4up"],
   category: "downloader",
   desc: "Mengunduh file video langsung dari tautan Mp4Upload",
-  exec: async (m, { sock, text, command }) => {
+  exec: async (m, { sock, query, text, command }) => {
     const quotedText = m.quoted
       ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
       : "";
-    const rawInput = (text || quotedText || "").trim();
+    const rawInput = (query || text || quotedText || "").trim();
     const urlMatch = rawInput.match(/https?:\/\/(?:www\.)?mp4upload\.com\/[a-zA-Z0-9]+/i) || rawInput.match(/https?:\/\/[^\s]+/i);
     const targetUrl = urlMatch ? urlMatch[0] : rawInput;
 

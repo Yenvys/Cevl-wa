@@ -4,6 +4,7 @@ import FormData from "form-data";
 import sharp from "sharp";
 import { downloadMediaMessage } from "baileys";
 import { res } from "../../src/response.js";
+import { reminiHD } from "../../src/scrape/remini.js";
 
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -114,9 +115,9 @@ async function upscaleImage(buffer, scale = 2) {
 }
 
 export default {
-  cmd: ["hd", "hdimg", "upscale", "remini"],
+  cmd: ["hd", "hdimg", "upscale", "remini", "enhance"],
   category: "tools",
-  desc: "Meningkatkan resolusi serta ketajaman piksel gambar (AI Upscaler)",
+  desc: "Meningkatkan resolusi serta ketajaman foto (v1 / v2 Remini)",
 
   async exec(m, { sock, args, handler, command }) {
     const log = handler?.log || console;
@@ -129,17 +130,18 @@ export default {
           m.prefix,
           command,
           [
-            "",
-            "4 (Skala 4x Ultra HD)",
+            "v1 (Lanczos / iLoveIMG HD)",
+            "v2 (Remini AI Ultra HD)",
           ],
-          "Kirim atau reply gambar. Default resolusi 2x, gunakan '4' untuk Ultra HD 4x",
-          "Meningkatkan resolusi serta ketajaman piksel gambar (AI Upscaler)",
-        ),
+          "Kirim atau reply gambar dengan pilihan engine (v1 / v2).",
+          "AI Image Upscaler & Enhancer"
+        )
       );
     }
 
     const opt = (args[0] || "").toLowerCase().trim();
-    const scale = ["4", "4x", "ultra", "high", "2"].includes(opt) ? 4 : 2;
+    const isV2 = command === "remini" || /v2|remini|2/i.test(opt);
+    const scale = ["4", "4x", "ultra", "high"].includes(opt) ? 4 : 2;
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
@@ -148,27 +150,57 @@ export default {
         (await q.download?.()) ||
         (await downloadMediaMessage(
           { key: m.quoted ? { id: m.quoted.id, remoteJid: m.from } : m.key, message: q.message || q },
-          "buffer",
+          "buffer"
         ).catch(() => null));
 
       if (!buffer?.length) throw new Error("Gagal mengunduh berkas gambar.");
 
-      log.info?.(`Processing HD Image: ${m.sender} | Scale: ${scale}x`);
-      const result = await upscaleImage(buffer, scale);
+      if (isV2) {
+        log.info?.(`[HDIMG] Processing V2 Remini for ${m.sender}`);
+        const result = await reminiHD(buffer);
+        if (result.error || !result.output?.url) {
+          throw new Error(result.error || "Gagal memproses gambar pada engine Remini.");
+        }
 
-      await sock.sendMessage(
-        m.from,
-        {
-          image: result,
-          caption: `*IMAGE UPSCALED*\n\n> *Rasio:* ${scale === 4 ? "4x (400% Ultra HD)" : "2x (200% HD)"}`,
-        },
-        { quoted: m },
-      );
-      await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
+        const kb = (result.input.size / 1024).toFixed(1);
+        const caption =
+          `*IMAGE UPSCALED [ V2 Remini ]*\n\n` +
+          `> *Resolusi:* ${result.input.width}x${result.input.height} ➔ HD Ultra\n` +
+          `> *Ukuran Awal:* ${kb} KB\n` +
+          `> *Engine:* Remini AI Enhancer\n\n` +
+          `_Gambar berhasil ditingkatkan kualitasnya._`;
+
+        await sock.sendMessage(
+          m.from,
+          {
+            image: { url: result.output.url },
+            caption,
+          },
+          { quoted: m }
+        );
+      } else {
+        log.info?.(`[HDIMG] Processing V1 Upscaler for ${m.sender} | Scale: ${scale}x`);
+        const result = await upscaleImage(buffer, scale);
+
+        await sock.sendMessage(
+          m.from,
+          {
+            image: result,
+            caption:
+              `*IMAGE UPSCALED [ V1 ]*\n\n` +
+              `> *Rasio:* ${scale === 4 ? "4x (400% Ultra HD)" : "2x (200% HD)"}\n` +
+              `> *Engine:* iLoveIMG / Lanczos Upscaler\n\n` +
+              `_Gambar berhasil ditingkatkan kualitasnya._`,
+          },
+          { quoted: m }
+        );
+      }
+
+      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (e) {
       log.error?.("HD_EXEC_ERR", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      await m.reply(res.error);
+      await m.reply(res.error(`Upscale Gagal: ${e.message || e}`));
     }
   },
 };

@@ -5,9 +5,25 @@ export default {
   cmd: ["threads", "thread", "threadsmate"],
   category: "downloader",
   desc: "Download media (video/photo/GIF) dari Threads",
-  exec: async (m, { sock, query, command }) => {
-    if (!query) return m.reply(res.format(m.prefix, command, "https://www.threads.net/..."));
-    if (!/threads\.(net|com)/i.test(query)) return m.reply(res.invalidUrl("threads.net atau threads.com"));
+  exec: async (m, { sock, query, text, command }) => {
+    const quotedText = m.quoted
+      ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
+      : "";
+    const rawInput = (query || text || quotedText || "").trim();
+    const urlMatch = rawInput.match(/(https?:\/\/[^\s]+)/i);
+    const targetUrl = urlMatch ? urlMatch[0] : rawInput;
+
+    if (!targetUrl || !/threads\.(net|net\/|com)/i.test(targetUrl)) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          command,
+          "https://www.threads.net/@user/post/...",
+          "Kirim atau reply link postingan Threads (video/foto/GIF).",
+          "Threads Media Downloader"
+        )
+      );
+    }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
@@ -15,7 +31,7 @@ export default {
       const apiKey = process.env.JEREXD_API_KEY;
       if (!apiKey) return m.reply(res.warn("JEREXD_API_KEY tidak dikonfigurasi di .env"));
 
-      const { data } = await axios.get(`https://api.jerexd.my.id/api/downloader/sssthreads?apikey=${apiKey}&url=${encodeURIComponent(query)}`);
+      const { data } = await axios.get(`https://api.jerexd.my.id/api/downloader/sssthreads?apikey=${apiKey}&url=${encodeURIComponent(targetUrl)}`);
       if (!data?.status || !data.result?.media) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
         return m.reply(res.error(`Gagal mengambil media: ${data?.error || "Respons API tidak valid."}`));

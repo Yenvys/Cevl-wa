@@ -51,15 +51,19 @@ export default {
   cmd: ["facebook", "fb", "fesnuk"],
   category: "downloader",
   desc: "Download video Facebook (Reels, Watch, Post)",
-  exec: async (m, { sock, query, command }) => {
-    const urlMatch = (query || "").match(/(https?:\/\/[^\s]+)/i);
+  exec: async (m, { sock, query, text, command }) => {
+    const quotedText = m.quoted
+      ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
+      : "";
+    const rawInput = (query || text || quotedText || "").trim();
+    const urlMatch = rawInput.match(/(https?:\/\/[^\s]+)/i);
     if (!urlMatch) {
       return m.reply(
         res.format(
           m.prefix,
-          `${command} <url>`,
+          command,
           "https://www.facebook.com/watch?v=...",
-          "Mendukung reels, video feed, dan video watch Facebook",
+          "Kirim atau reply link video Facebook (Reels, Watch, atau Post).",
           "Download video Facebook"
         )
       );

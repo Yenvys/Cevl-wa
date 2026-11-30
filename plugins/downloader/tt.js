@@ -35,15 +35,19 @@ export default {
   cmd: ["tiktok", "tt", "ttdl"],
   category: "downloader",
   desc: "Download TikTok Video / Photo Slideshow",
-  exec: async (m, { sock, query, command }) => {
-    const urlMatch = (query || "").match(/(https?:\/\/[^\s]+)/i);
+  exec: async (m, { sock, query, text, command }) => {
+    const quotedText = m.quoted
+      ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
+      : "";
+    const rawInput = (query || text || quotedText || "").trim();
+    const urlMatch = rawInput.match(/(https?:\/\/[^\s]+)/i);
     if (!urlMatch) {
       return m.reply(
         res.format(
           m.prefix,
-          `${command} <url>`,
+          command,
           "https://vt.tiktok.com/...",
-          "Mendukung video tanpa watermark dan slideshow foto",
+          "Kirim atau reply link video/foto TikTok (tanpa watermark dan slideshow).",
           "Download video/foto TikTok"
         )
       );

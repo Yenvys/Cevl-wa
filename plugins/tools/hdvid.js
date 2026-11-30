@@ -6,7 +6,6 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { downloadMediaMessage } from "baileys";
-import axios from "axios";
 import FormData from "form-data";
 import { res } from "../../src/response.js";
 
@@ -108,7 +107,7 @@ async function enhanceVideoAI(videoBuffer, resolution = "2k") {
     targetRes: targetRes.toUpperCase(),
     duration: "Auto",
     resolution: targetRes.toUpperCase(),
-    engine: "Cloud AI Model (Engine Lama)",
+    engine: "V2 Ultra HD (Cloud AI)",
   };
 }
 
@@ -131,6 +130,7 @@ async function getVideoInfo(filePath) {
   }
 }
 
+// Engine V2: Ultra HD (FFmpeg Lanczos 2K/4K)
 async function enhanceVideoLocal(videoBuffer, resolution = "2k") {
   const tmpId = crypto.randomBytes(6).toString("hex");
   const inputPath = path.join(os.tmpdir(), `hdvid_in_${tmpId}.mp4`);
@@ -201,15 +201,15 @@ async function enhanceVideoLocal(videoBuffer, resolution = "2k") {
       targetRes: `${targetW}x${targetH}`,
       duration: `${duration ? duration.toFixed(1) + " detik" : "N/A"}`,
       resolution: resolution.toUpperCase(),
-      engine: "FFmpeg Lanczos HQ Upscaler (Engine Lama)",
+      engine: "V2 Ultra HD (FFmpeg Lanczos)",
     };
   } finally {
-    await fs.unlink(inputPath).catch(() => {});
-    await fs.unlink(outputPath).catch(() => {});
+    await fs.unlink(inputPath).catch(() => { });
+    await fs.unlink(outputPath).catch(() => { });
   }
 }
 
-// Engine Baru: Fast Enhancer (FFmpeg Bicubic Sharpening)
+// Engine V1: Fast Enhancer (FFmpeg Bicubic Sharpening)
 async function enhanceVideoFast(videoBuffer) {
   const inputId = crypto.randomUUID();
   const inputPath = path.join(os.tmpdir(), `hdvid_fast_in_${inputId}.mp4`);
@@ -240,19 +240,19 @@ async function enhanceVideoFast(videoBuffer) {
 
     return {
       buffer: outputBuffer,
-      engine: "Fast Video Enhancer (Engine Baru)",
+      engine: "V1 Fast HD Enhancer",
       resolution: "HD 720p/1080p",
     };
   } finally {
-    await fs.unlink(inputPath).catch(() => {});
-    await fs.unlink(outputPath).catch(() => {});
+    await fs.unlink(inputPath).catch(() => { });
+    await fs.unlink(outputPath).catch(() => { });
   }
 }
 
 export default {
   cmd: ["hdvid", "enhancevid", "hdvideo"],
   category: "tools",
-  desc: "Meningkatkan resolusi serta kejernihan video (Pilihan Engine Lama / Baru)",
+  desc: "Meningkatkan resolusi serta kejernihan video (v1 / v2)",
 
   exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
@@ -260,37 +260,35 @@ export default {
 
     if (!/video/.test(mime)) {
       return m.reply(
-        `🎬 *HD VIDEO ENHANCER (Dua Pilihan Engine)* 🪄\n\n` +
-        `Kirim atau reply video dengan perintah:\n` +
-        `• *${m.prefix + command} lama* atau *${m.prefix + command} v1* (Engine Lama: Ultra HD AI & FFmpeg Lanczos 2K/4K)\n` +
-        `• *${m.prefix + command} baru* atau *${m.prefix + command} v2* (Engine Baru: Fast Cloud HD)\n\n` +
-        `*Contoh:* Balas video dengan \`${m.prefix + command} baru\``
+        `🎬 *HD VIDEO ENHANCER (v1 / v2)*\n\n` +
+        `Kirim atau reply video dengan opsi engine:\n` +
+        `> • *${m.prefix + command} v1* (Fast HD Enhancer - Proses Cepat)\n` +
+        `> • *${m.prefix + command} v2* (Ultra HD 2K/4K - Kualitas Maksimal)\n\n` +
+        `*Contoh:* Balas video dengan \`${m.prefix + command} v1\``
       );
     }
 
     const inputParam = args.join(" ").toLowerCase();
+    const isV2 = /v2|2|ultra|4k|2k/.test(inputParam);
+    const isV1 = /v1|1|fast|cepat/.test(inputParam);
 
-    // Jika user belum memilih engine lama atau baru
-    const isLama = /lama|v1|old|4k|2k|ai|local/.test(inputParam);
-    const isBaru = /baru|v2|new|fast|cloud/.test(inputParam);
-
-    if (!isLama && !isBaru) {
+    if (!isV1 && !isV2) {
       return m.reply(
-        `🎬 *PILIHAN ENGINE HD VIDEO*\n\n` +
-        `Silakan pilih engine peningkatan kualitas video yang kamu inginkan:\n\n` +
-        `1️⃣ *Engine Lama (AI Ultra HD & FFmpeg)*\n` +
-        `   Ketik: \`${m.prefix + command} lama\` atau \`${m.prefix + command} 4k\`\n` +
-        `   _Kelebihan: Resolusi hingga 2K/4K, filter ketajaman detail tinggi._\n\n` +
-        `2️⃣ *Engine Baru (Fast Cloud)*\n` +
-        `   Ketik: \`${m.prefix + command} baru\` atau \`${m.prefix + command} v2\`\n` +
-        `   _Kelebihan: Proses cloud cepat, optimal untuk video sedang._\n\n` +
-        `_Balas video ini kembali dengan pilihan di atas ya!_`
+        `🎬 *PILIHAN VERSI HD VIDEO*\n\n` +
+        `Silakan tentukan versi engine yang ingin digunakan:\n\n` +
+        `1️⃣ *V1 (Fast HD)*\n` +
+        `   Ketik: \`${m.prefix + command} v1\`\n` +
+        `   _Proses cepat, optimal untuk video durasi sedang._\n\n` +
+        `2️⃣ *V2 (Ultra HD 2K/4K)*\n` +
+        `   Ketik: \`${m.prefix + command} v2\`\n` +
+        `   _Filter ketajaman multi-pass dengan resolusi hingga 2K/4K._\n\n` +
+        `_Balas video kembali dengan pilihan di atas._`
       );
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
-    const selectedEngineName = isBaru ? "Engine Baru (Fast Cloud)" : "Engine Lama (AI/FFmpeg Ultra HD)";
+    const selectedEngineName = isV2 ? "V2 (Ultra HD)" : "V1 (Fast HD)";
     const sentLoading = await sock.sendMessage(
       m.from,
       { text: `_Mengunduh video dan memproses via *${selectedEngineName}*..._` },
@@ -314,15 +312,8 @@ export default {
 
       let result;
 
-      if (isBaru) {
-        try {
-          result = await enhanceVideoFast(mediaBuffer);
-        } catch (errBaru) {
-          console.warn("[HDVID] Engine baru gagal, fallback ke Engine Lama:", errBaru.message);
-          result = await enhanceVideoLocal(mediaBuffer, "2k");
-        }
-      } else {
-        const resolution = inputParam.includes("4k") ? "4k" : /hd|1080|720/.test(inputParam) ? "hd" : "2k";
+      if (isV2) {
+        const resolution = inputParam.includes("4k") ? "4k" : "2k";
         const isAI = inputParam.includes("ai");
         if (isAI) {
           try {
@@ -332,6 +323,13 @@ export default {
           }
         } else {
           result = await enhanceVideoLocal(mediaBuffer, resolution);
+        }
+      } else {
+        try {
+          result = await enhanceVideoFast(mediaBuffer);
+        } catch (errFast) {
+          console.warn("[HDVID] V1 gagal, fallback ke V2 local:", errFast.message);
+          result = await enhanceVideoLocal(mediaBuffer, "2k");
         }
       }
 
@@ -353,7 +351,7 @@ export default {
       );
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return await sock.sendMessage(m.from, { delete: sentLoading.key }).catch(() => {});
+      return await sock.sendMessage(m.from, { delete: sentLoading.key }).catch(() => { });
     } catch (e) {
       console.error("[HDVID ERROR]", e);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });

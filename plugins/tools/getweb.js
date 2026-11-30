@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import axios from "axios";
 import * as cheerio from "cheerio";
-import * as archiver from "archiver";
+import { ZipArchive } from "archiver";
 import { res } from "../../src/response.js";
 
 export default {
@@ -56,7 +56,7 @@ export default {
       const $ = cheerio.load(html);
 
       const output = fs.createWriteStream(zipPath);
-      const archive = new archiver.ZipArchive({ zlib: { level: 9 } });
+      const archive = new ZipArchive({ zlib: { level: 9 } });
 
       const streamPromise = new Promise((resolve, reject) => {
         output.on("close", resolve);

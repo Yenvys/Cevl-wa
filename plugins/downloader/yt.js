@@ -62,8 +62,13 @@ export default {
   cmd: ["ytdl", "ytsearch"],
   category: "downloader",
   desc: "Mencari video YouTube dan download format MP3/MP4 via reply",
-  exec: async (m, { sock, query, command }) => {
-    if (!query) return m.reply(res.format(m.prefix, command, "Vivarium"));
+  exec: async (m, { sock, query, text, command }) => {
+    const quotedText = m.quoted
+      ? m.quoted.text || m.quoted.caption || m.quoted.description || m.quoted.msg?.caption || m.quoted.msg?.text || ""
+      : "";
+    const rawInput = (query || text || quotedText || "").trim();
+    if (!rawInput) return m.reply(res.format(m.prefix, command, "Vivarium", "Kirim atau reply judul/link video YouTube untuk dicari dan diunduh"));
+    query = rawInput;
 
     const start = Date.now();
     await m.reply(`_*Searching "${query}" on YouTube... Please wait..*_`);
