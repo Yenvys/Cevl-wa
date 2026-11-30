@@ -57,22 +57,86 @@ function cleanAlbumCache() {
   }
 }
 
+export function toBuffer(val) {
+  if (!val) return null;
+  if (Buffer.isBuffer(val)) return val;
+  if (val instanceof Uint8Array) return Buffer.from(val);
+  if (val.type === "Buffer" && Array.isArray(val.data)) return Buffer.from(val.data);
+  if (val.data && Array.isArray(val.data)) return Buffer.from(val.data);
+  if (Array.isArray(val)) return Buffer.from(val);
+  if (typeof val === "string") return Buffer.from(val, "base64");
+  if (typeof val === "object") {
+    const vals = Object.values(val);
+    if (vals.length > 0 && typeof vals[0] === "number") return Buffer.from(vals);
+  }
+  return val;
+}
+
 export function saveViewOnceMessage(msg) {
   if (!msg?.key?.id || !msg?.message) return;
-  const rawMsg = msg.message;
-  const voContent =
-    rawMsg.viewOnceMessage?.message ||
-    rawMsg.viewOnceMessageV2?.message ||
-    rawMsg.viewOnceMessageV2Extension?.message ||
-    rawMsg.ephemeralMessage?.message?.viewOnceMessage?.message ||
-    rawMsg.ephemeralMessage?.message?.viewOnceMessageV2?.message ||
-    rawMsg.ephemeralMessage?.message?.viewOnceMessageV2Extension?.message ||
-    rawMsg.documentWithCaptionMessage?.message ||
-    (rawMsg.imageMessage?.viewOnce ? rawMsg : null) ||
-    (rawMsg.videoMessage?.viewOnce ? rawMsg : null) ||
-    (rawMsg.audioMessage?.viewOnce ? rawMsg : null);
+  let target = msg.message;
+  let isViewOnce = false;
 
-  if (voContent) {
+  while (target && typeof target === "object") {
+    if (target.deviceSentMessage?.message) {
+      target = target.deviceSentMessage.message;
+      continue;
+    }
+    if (target.ephemeralMessage?.message) {
+      target = target.ephemeralMessage.message;
+      continue;
+    }
+    if (target.documentWithCaptionMessage?.message) {
+      target = target.documentWithCaptionMessage.message;
+      continue;
+    }
+    if (target.viewOnceMessage?.message) {
+      isViewOnce = true;
+      target = target.viewOnceMessage.message;
+      continue;
+    }
+    if (target.viewOnceMessageV2?.message) {
+      isViewOnce = true;
+      target = target.viewOnceMessageV2.message;
+      continue;
+    }
+    if (target.viewOnceMessageV2Extension?.message) {
+      isViewOnce = true;
+      target = target.viewOnceMessageV2Extension.message;
+      continue;
+    }
+    break;
+  }
+
+  if (
+    target?.imageMessage?.viewOnce ||
+    target?.videoMessage?.viewOnce ||
+    target?.audioMessage?.viewOnce
+  ) {
+    isViewOnce = true;
+  }
+
+  const mediaNode =
+    target?.imageMessage ||
+    target?.videoMessage ||
+    target?.audioMessage ||
+    target?.documentMessage ||
+    (target?.mimetype ? target : null);
+
+  const voContent =
+    (target?.imageMessage?.url || target?.imageMessage?.directPath ? target : null) ||
+    (target?.videoMessage?.url || target?.videoMessage?.directPath ? target : null) ||
+    (target?.audioMessage?.url || target?.audioMessage?.directPath ? target : null) ||
+    (target?.documentMessage?.url || target?.documentMessage?.directPath ? target : null) ||
+    (mediaNode ? target : null);
+
+  if (isViewOnce && voContent) {
+    if (mediaNode) {
+      if (mediaNode.mediaKey) mediaNode.mediaKey = toBuffer(mediaNode.mediaKey);
+      if (mediaNode.fileSha256) mediaNode.fileSha256 = toBuffer(mediaNode.fileSha256);
+      if (mediaNode.fileEncSha256) mediaNode.fileEncSha256 = toBuffer(mediaNode.fileEncSha256);
+    }
+
     viewOnceCache.set(msg.key.id, {
       id: msg.key.id,
       key: msg.key,
@@ -80,7 +144,7 @@ export function saveViewOnceMessage(msg) {
       participant: msg.key.participant || msg.key.remoteJid,
       fromMe: Boolean(msg.key.fromMe),
       message: voContent,
-      rawMessage: rawMsg,
+      rawMessage: msg.message,
       timestamp: Date.now(),
     });
     if (viewOnceCache.size > MAX_VIEWONCE_CACHE) {

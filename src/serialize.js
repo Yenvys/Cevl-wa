@@ -6,6 +6,7 @@ import { getMessageFromStoreById, getRawMessageFromStoreById, groupCache, getAlb
 
 const GROUP_CACHE_TTL = 300000;
 const VIEW_ONCE_TYPES = new Set([
+  "deviceSentMessage",
   "viewOnceMessageV2",
   "viewOnceMessage",
   "viewOnceMessageV2Extension",
@@ -15,7 +16,11 @@ const VIEW_ONCE_TYPES = new Set([
 
 function unwrapMessage(msg) {
   let content = msg;
-  while (content) {
+  while (content && typeof content === "object") {
+    if (content.deviceSentMessage?.message) {
+      content = content.deviceSentMessage.message;
+      continue;
+    }
     const type = getContentType(content);
     if (VIEW_ONCE_TYPES.has(type)) {
       content = content[type]?.message || content[type];
@@ -93,13 +98,19 @@ export async function serialize(sock, m) {
       const stanzaId = contextInfo.stanzaId;
       const rawQuoted = getRawMessageFromStoreById(stanzaId);
       const rawQuotedMsg = rawQuoted?.message || getMessageFromStoreById(stanzaId) || quotedHeader;
-      const rawQuotedType = getContentType(rawQuotedMsg);
+      let checkVo = rawQuotedMsg;
+      while (checkVo && typeof checkVo === "object") {
+        if (checkVo.deviceSentMessage?.message) checkVo = checkVo.deviceSentMessage.message;
+        else if (checkVo.ephemeralMessage?.message) checkVo = checkVo.ephemeralMessage.message;
+        else break;
+      }
+      const rawQuotedType = getContentType(checkVo);
       const isQuotedVo =
         ["viewOnceMessageV2", "viewOnceMessage", "viewOnceMessageV2Extension"].includes(rawQuotedType) ||
-        Boolean(rawQuotedMsg?.[rawQuotedType]?.message?.imageMessage?.viewOnce) ||
-        Boolean(rawQuotedMsg?.[rawQuotedType]?.message?.videoMessage?.viewOnce) ||
-        Boolean(rawQuotedMsg?.[rawQuotedType]?.message?.audioMessage?.viewOnce) ||
-        Boolean(rawQuotedMsg?.[rawQuotedType]?.viewOnce);
+        Boolean(checkVo?.[rawQuotedType]?.message?.imageMessage?.viewOnce) ||
+        Boolean(checkVo?.[rawQuotedType]?.message?.videoMessage?.viewOnce) ||
+        Boolean(checkVo?.[rawQuotedType]?.message?.audioMessage?.viewOnce) ||
+        Boolean(checkVo?.[rawQuotedType]?.viewOnce);
 
       const qMessage = unwrapMessage(rawQuotedMsg);
       const qType = getContentType(qMessage);

@@ -4,12 +4,14 @@ import {
   getViewOnceFromStoreById,
   getRawMessageFromStoreById,
   getMessageFromStoreById,
+  toBuffer,
 } from "../../src/helper.js";
 
 function extractMediaFromObject(obj) {
   if (!obj || typeof obj !== "object") return null;
 
-  // 1. Unwrap View Once & Ephemeral wrappers
+  // 1. Unwrap View Once, Ephemeral & DeviceSent wrappers
+  if (obj.deviceSentMessage?.message) return extractMediaFromObject(obj.deviceSentMessage.message);
   if (obj.viewOnceMessage?.message) return extractMediaFromObject(obj.viewOnceMessage.message);
   if (obj.viewOnceMessageV2?.message) return extractMediaFromObject(obj.viewOnceMessageV2.message);
   if (obj.viewOnceMessageV2Extension?.message) return extractMediaFromObject(obj.viewOnceMessageV2Extension.message);
@@ -71,14 +73,30 @@ export default {
       m.quoted.fakeObj?.message,
     ].filter(Boolean);
 
+    const isAllZeros = (buf) => {
+      if (!buf) return false;
+      const b = toBuffer(buf);
+      return b && b.length === 32 && b.every((byte) => byte === 0);
+    };
+
     let mediaData = null;
     for (const cand of candidates) {
       const extracted = extractMediaFromObject(cand);
-      if (extracted?.node?.mediaKey || extracted?.node?.url || extracted?.node?.directPath) {
+      if (!extracted || !extracted.node) continue;
+
+      const node = extracted.node;
+      const hasKey = Boolean(node.mediaKey);
+      const hasUrl = Boolean(node.url || node.directPath);
+      const isStub = isAllZeros(node.fileSha256);
+
+      // Prioritas utama: kandidat yang memiliki mediaKey nyata dan hash bukan stub 32 zero
+      if (hasKey && hasUrl && !isStub) {
         mediaData = extracted;
         break;
       }
-      if (!mediaData && extracted) {
+      if (hasKey && !isStub && !mediaData) {
+        mediaData = extracted;
+      } else if (!mediaData) {
         mediaData = extracted;
       }
     }
@@ -89,24 +107,10 @@ export default {
 
     const { type, node, fullType } = mediaData;
 
-    // Normalisasi mediaKey ke Buffer
-    if (node.mediaKey) {
-      if (!Buffer.isBuffer(node.mediaKey)) {
-        if (node.mediaKey.data) {
-          node.mediaKey = Buffer.from(node.mediaKey.data);
-        } else if (typeof node.mediaKey === "string") {
-          node.mediaKey = Buffer.from(node.mediaKey, "base64");
-        }
-      }
-    }
-
-    // Normalisasi fileEncSha256 dan fileSha256 jika terserialisasi JSON
-    for (const k of ["fileEncSha256", "fileSha256"]) {
-      if (node[k] && !Buffer.isBuffer(node[k])) {
-        if (node[k].data) node[k] = Buffer.from(node[k].data);
-        else if (typeof node[k] === "string") node[k] = Buffer.from(node[k], "base64");
-      }
-    }
+    // Normalisasi mediaKey, fileEncSha256, fileSha256 ke Buffer
+    if (node.mediaKey) node.mediaKey = toBuffer(node.mediaKey);
+    if (node.fileEncSha256) node.fileEncSha256 = toBuffer(node.fileEncSha256);
+    if (node.fileSha256) node.fileSha256 = toBuffer(node.fileSha256);
 
     // Validasi apakah kunci dekripsi dan URL media tersedia
     if (!node.mediaKey || (!node.url && !node.directPath)) {

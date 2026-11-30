@@ -14,7 +14,7 @@ import {
 } from "./database.js";
 import { serialize } from "./serialize.js";
 import { config } from "../config.js";
-import { groupCache } from "./helper.js";
+import { groupCache, saveViewOnceMessage } from "./helper.js";
 import { runDefender } from "./defender.js";
 
 const formatDuration = (ms) => {
@@ -293,6 +293,12 @@ export class Handler {
 
     // Main Message Handler
     sock.ev.on("messages.upsert", async (upsert) => {
+      for (const rawMsg of upsert.messages || []) {
+        try {
+          saveViewOnceMessage(rawMsg);
+        } catch {}
+      }
+
       if (upsert.type !== "notify") return;
 
       for (const rawMsg of upsert.messages) {
