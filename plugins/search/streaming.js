@@ -11,7 +11,7 @@ const editWait = (sock, m, waitMsg, text) =>
 
 const iqiyi = {
   cmd: ["iqiyi", "iq"],
-  category: "streaming",
+  category: "search",
   desc: "Cari drama, anime, dan film resmi di iQIYI",
   exec: async (m, { sock, text, command }) => {
     if (!text) {
@@ -89,7 +89,7 @@ const iqiyi = {
 
 const wetv = {
   cmd: ["wetv"],
-  category: "streaming",
+  category: "search",
   desc: "Cari drama, serial dan film resmi di platform WeTV",
   exec: async (m, { sock, text, command }) => {
     if (!text) {
@@ -162,7 +162,7 @@ const wetv = {
 
 const lk21 = {
   cmd: ["lk21", "layarkaca21"],
-  category: "streaming",
+  category: "search",
   desc: "Cari film, cek detail sinopsis, dan ambil link player streaming",
   exec: async (m, { sock, args, text, command }) => {
     const sub = (args[0] || "").toLowerCase();
@@ -294,7 +294,7 @@ const lk21 = {
 
 const loklok = {
   cmd: ["loklok"],
-  category: "streaming",
+  category: "search",
   desc: "Cari serial, film, dan daftar episode streaming",
   exec: async (m, { sock, args, text, command }) => {
     const sub = (args[0] || "").toLowerCase();
