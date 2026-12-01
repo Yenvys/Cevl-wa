@@ -387,7 +387,11 @@ async function resolveThreadsViaThreadsDl(targetUrl) {
       items.push({ url: item.cover, isVideo: false });
     }
   }
-  return items;
+  return {
+    items,
+    username: data?.username || "",
+    text: data?.text || "",
+  };
 }
 
 const threads = {
@@ -413,11 +417,16 @@ const threads = {
 
     try {
       let medias = [];
+      let authorName = "";
+      let postText = "";
       let sourceLabel = "threadsdl.app";
 
       // 1. Engine utama: threadsdl.app
       try {
-        medias = await resolveThreadsViaThreadsDl(targetUrl);
+        const resTdl = await resolveThreadsViaThreadsDl(targetUrl);
+        medias = resTdl.items;
+        authorName = resTdl.username;
+        postText = resTdl.text;
       } catch (tdlErr) {
         console.warn("[THREADS_DL_FALLBACK]", tdlErr.response?.data?.error || tdlErr.message);
       }
@@ -456,7 +465,10 @@ const threads = {
         return m.reply(res.empty("Media Threads tidak ditemukan atau postingan bersifat private."));
       }
 
-      const capt = `*THREADS DOWNLOADER*\n\n_Diproses dari ${sourceLabel}._`;
+      const authorLine = authorName ? `*@${authorName}*` : "";
+      const textLine = postText ? `: ${postText}` : "";
+      const metaBlock = authorLine || postText ? `${authorLine}${textLine}\n\n` : "";
+      const capt = `*THREADS DOWNLOADER*\n\n${metaBlock}_Diproses dari ${sourceLabel}._`;
 
       if (medias.length > 1) {
         await m.reply(`${capt}\n\n_Mengirim album (${medias.length} media)..._`);
