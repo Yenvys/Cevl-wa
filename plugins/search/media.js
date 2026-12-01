@@ -1,6 +1,8 @@
 import axios from "axios";
 import { prepareWAMessageMedia } from "baileys";
 import { res } from "../../src/response.js";
+import { getInputText } from "../../src/utils.js";
+import { extractVideoId, getLyrics, search as ytMusicSearch } from "../../src/scrape/ytmusic.js";
 import {
   searchStickerPacks,
   getStickerPackDetails,
@@ -319,4 +321,155 @@ const spsearch = {
   },
 };
 
-export default [song, spsearch];
+async function fetchLrclibLyrics(query) {
+  try {
+    const { data } = await axios.get(`https://lrclib.net/api/search?q=${encodeURIComponent(query)}`, { timeout: 12000 });
+    if (!Array.isArray(data) || !data.length) return null;
+
+    const match = data.find((item) => item?.plainLyrics?.trim() || item?.syncedLyrics?.trim());
+    if (!match) return null;
+
+    const rawLyrics =
+      match.plainLyrics?.trim() ||
+      match.syncedLyrics?.replace(/\[\d{2}:\d{2}(?:\.\d{2,3})?\]\s*/g, "").trim();
+
+    if (!rawLyrics) return null;
+    return {
+      title: match.trackName || match.name || query,
+      artist: match.artistName || "-",
+      album: match.albumName || "",
+      lyrics: rawLyrics,
+      source: "LRCLib",
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchYtOembedMeta(videoId) {
+  try {
+    const { data } = await axios.get(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`,
+      { timeout: 8000 }
+    );
+    return {
+      title: data?.title || "",
+      author: data?.author_name || "",
+    };
+  } catch {
+    return { title: "", author: "" };
+  }
+}
+
+async function fetchYtMusicLyrics(query, directId = null) {
+  try {
+    let title = "";
+    let artist = "";
+    let videoId = directId || extractVideoId(query);
+
+    if (videoId) {
+      const meta = await fetchYtOembedMeta(videoId);
+      title = meta.title;
+      artist = meta.author;
+    } else {
+      const sRes = await ytMusicSearch(query);
+      const top = sRes?.songs?.[0] || (sRes?.topResult?.videoId ? sRes.topResult : null);
+      if (top?.videoId) {
+        videoId = top.videoId;
+        title = top.title || "";
+        artist = Array.isArray(top.artists) ? top.artists.map((a) => a.name).join(", ") : top.subtitle || "";
+      }
+    }
+
+    if (!videoId) return null;
+    const lyricData = await getLyrics(videoId);
+    if (!lyricData?.lyrics?.trim()) return null;
+
+    return {
+      title: title || query,
+      artist: artist || "YouTube Music",
+      album: "",
+      lyrics: lyricData.lyrics.trim(),
+      source: lyricData.source || "YouTube Music",
+    };
+  } catch {
+    return null;
+  }
+}
+
+const lirik = {
+  cmd: ["lirik", "lyrics", "lyric"],
+  category: "search",
+  desc: "Mencari lirik lagu berdasarkan judul, artis, atau link YouTube",
+  exec: async (m, { sock, query, text, args, command }) => {
+    const q = getInputText(m, { query, text, args });
+    if (!q) {
+      return m.reply(
+        res.format(
+          m.prefix ?? ".",
+          command,
+          ["Hindia Secukupnya", "Coldplay Yellow"],
+          "Masukkan judul lagu, nama penyanyi, atau tautan YouTube.",
+          "Pencarian Lirik Lagu"
+        )
+      );
+    }
+
+    const waitMsg = await m.reply("_Sedang mencari lirik lagu..._");
+    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+
+    try {
+      const ytId = extractVideoId(q);
+      let result = null;
+
+      if (ytId) {
+        result = await fetchYtMusicLyrics(q, ytId);
+        if (!result?.lyrics) {
+          const meta = await fetchYtOembedMeta(ytId);
+          const cleanTitle = meta.title?.replace(/\s*[\[(].*?[\])]/g, "").trim();
+          if (cleanTitle) {
+            result = (await fetchLrclibLyrics(cleanTitle)) || (await fetchYtMusicLyrics(cleanTitle));
+          }
+        }
+      } else {
+        result = (await fetchLrclibLyrics(q)) || (await fetchYtMusicLyrics(q));
+      }
+
+      if (!result?.lyrics) {
+        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        return sock.sendMessage(m.from, {
+          text: res.empty(`Lirik untuk "*${q}*" tidak ditemukan. Coba sertakan nama penyanyi beserta judul lagunya.`),
+          edit: waitMsg.key,
+        });
+      }
+
+      const maxLen = 3500;
+      const lyricsBody =
+        result.lyrics.length > maxLen
+          ? `${result.lyrics.slice(0, maxLen).trim()}\n\n... _(lirik dipotong karena terlalu panjang)_`
+          : result.lyrics;
+
+      let out = `*LIRIK LAGU*\n\n`;
+      out += `> *Judul:* ${result.title}\n`;
+      if (result.artist && result.artist !== "-") out += `> *Artis:* ${result.artist}\n`;
+      if (result.album) out += `> *Album:* ${result.album}\n`;
+      out += `\n${lyricsBody}\n\n`;
+      out += `_${result.source}_`;
+
+      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+      return sock.sendMessage(m.from, {
+        text: out.trim(),
+        edit: waitMsg.key,
+      });
+    } catch (err) {
+      console.error("[LIRIK ERROR]", err);
+      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+      return sock.sendMessage(m.from, {
+        text: res.error(`Gagal mencari lirik lagu: ${err.message}`),
+        edit: waitMsg.key,
+      });
+    }
+  },
+};
+
+export default [song, spsearch, lirik];
