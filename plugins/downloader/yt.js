@@ -76,26 +76,7 @@ async function searchYoutube(query) {
 }
 
 async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
-  const apiKey = process.env.JEREXD_API_KEY || "jere_DnweAe3Ogt6N";
-  if (apiKey) {
-    try {
-      const { data } = await axios.get(
-        `https://api.jerexd.my.id/api/downloader/youtube?apikey=${apiKey}&url=${encodeURIComponent(youtubeUrl)}&format=${targetType}`,
-        { timeout: 25000 }
-      );
-      if (data?.status && data.result?.download) {
-        return {
-          type: targetType === "mp3" ? "audio" : "video",
-          title: data.result.title || "YouTube Media",
-          fileUrl: data.result.download,
-        };
-      }
-    } catch (err) {
-      console.warn("[YT] Jerexd API error, using OmDownloader fallback:", err.message);
-    }
-  }
-
-  // Fallback: OmDownloader
+  // Engine 1: OmDownloader
   try {
     const omRes = await omDownloader.resolve(youtubeUrl);
     const kind = targetType === "mp3" ? "audio" : "video";

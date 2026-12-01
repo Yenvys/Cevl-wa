@@ -346,6 +346,50 @@ const twitter = {
   },
 };
 
+const THREADSDL_HEADERS = {
+  "Content-Type": "application/json",
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Origin: "https://www.threadsdl.app",
+  Referer: "https://www.threadsdl.app/id/",
+};
+
+async function fetchThreadsMediaBuffer(mediaUrl) {
+  const proxyUrl = `https://www.threadsdl.app/api/proxy?url=${encodeURIComponent(mediaUrl)}`;
+  for (const url of [mediaUrl, proxyUrl]) {
+    try {
+      const resp = await axios.get(url, {
+        responseType: "arraybuffer",
+        timeout: 30000,
+        headers: { "User-Agent": THREADSDL_HEADERS["User-Agent"], Referer: "https://www.threadsdl.app/" },
+      });
+      const buf = Buffer.from(resp.data);
+      if (buf.length > 0) return buf;
+    } catch {}
+  }
+  throw new Error("Gagal mengunduh berkas media Threads.");
+}
+
+async function resolveThreadsViaThreadsDl(targetUrl) {
+  const { data } = await axios.post(
+    "https://www.threadsdl.app/api/threads",
+    { url: targetUrl },
+    { headers: THREADSDL_HEADERS, timeout: 25000 }
+  );
+
+  const rawMedias = Array.isArray(data?.medias) ? data.medias : [];
+  const items = [];
+  for (const item of rawMedias) {
+    if (item.mediaType === 2 && item.videos?.length && item.videos[0]?.url) {
+      items.push({ url: item.videos[0].url, isVideo: true });
+    } else if (item.images?.length && item.images[0]?.url) {
+      items.push({ url: item.images[0].url, isVideo: false });
+    } else if (item.cover) {
+      items.push({ url: item.cover, isVideo: false });
+    }
+  }
+  return items;
+}
+
 const threads = {
   cmd: ["threads", "thread", "threadsmate"],
   category: "downloader",
@@ -368,41 +412,72 @@ const threads = {
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
-      const apiKey = process.env.JEREXD_API_KEY;
-      if (!apiKey) return m.reply(res.warn("JEREXD_API_KEY tidak dikonfigurasi di .env"));
+      let medias = [];
+      let sourceLabel = "threadsdl.app";
 
-      const { data } = await axios.get(`https://api.jerexd.my.id/api/downloader/sssthreads?apikey=${apiKey}&url=${encodeURIComponent(targetUrl)}`);
-      if (!data?.status || !data.result?.media) {
-        await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.error(`Gagal mengambil media: ${data?.error || "Respons API tidak valid."}`));
+      // 1. Engine utama: threadsdl.app
+      try {
+        medias = await resolveThreadsViaThreadsDl(targetUrl);
+      } catch (tdlErr) {
+        console.warn("[THREADS_DL_FALLBACK]", tdlErr.response?.data?.error || tdlErr.message);
       }
 
-      const medias = (data.result.media || [])
-        .filter((item) => typeof item.download === "string" && item.download.startsWith("http"))
-        .map((item) => ({ url: item.download, isVideo: item.type === "video" || item.download.includes(".mp4") }));
+      // 2. Fallback: OmDownloader
+      if (!medias.length) {
+        const omData = await omDownloader.resolve(targetUrl).catch(() => null);
+        if (omData?.success) {
+          sourceLabel = "OmDownloader";
+          const videoFmt = findVideoFormat(omData);
+          if (videoFmt) {
+            const buf = await omDownloader.downloadBuffer(videoFmt.dl, { cookies: omData.sessionCookies });
+            await sock.sendMessage(
+              m.from,
+              {
+                video: buf,
+                caption: `*THREADS DOWNLOADER*\n\n${omData.author ? `> *Author:* ${omData.author}\n` : ""}_Diproses dari ${sourceLabel}._`,
+                mimetype: "video/mp4",
+                contextInfo: NEWSLETTER_CONTEXT,
+              },
+              { quoted: m }
+            );
+            await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+            return;
+          }
+          if (omData.slides?.length) {
+            await sendSlidesFromOm(sock, m, omData, `*THREADS DOWNLOADER*\n\n_Diproses dari ${sourceLabel}._`);
+            await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+            return;
+          }
+        }
+      }
 
       if (!medias.length) {
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-        return m.reply(res.empty("Media tidak ditemukan atau akun di-private."));
+        return m.reply(res.empty("Media Threads tidak ditemukan atau postingan bersifat private."));
       }
 
-      const authorText = data.result.author ? `*@${data.result.author.username}*: ${data.result.author.caption}\n\n` : "";
-      const capt = `*THREADS DOWNLOADER*\n\n${authorText}_Diproses dari sssthreads._`;
+      const capt = `*THREADS DOWNLOADER*\n\n_Diproses dari ${sourceLabel}._`;
 
       if (medias.length > 1) {
         await m.reply(`${capt}\n\n_Mengirim album (${medias.length} media)..._`);
         for (const item of medias) {
+          const buf = await fetchThreadsMediaBuffer(item.url);
           await sock.sendMessage(
             m.from,
-            item.isVideo ? { video: { url: item.url }, mimetype: "video/mp4" } : { image: { url: item.url }, mimetype: "image/jpeg" },
+            item.isVideo
+              ? { video: buf, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT }
+              : { image: buf, contextInfo: NEWSLETTER_CONTEXT },
             { quoted: m }
           );
         }
       } else {
         const item = medias[0];
+        const buf = await fetchThreadsMediaBuffer(item.url);
         await sock.sendMessage(
           m.from,
-          item.isVideo ? { video: { url: item.url }, caption: capt, mimetype: "video/mp4" } : { image: { url: item.url }, caption: capt },
+          item.isVideo
+            ? { video: buf, caption: capt, mimetype: "video/mp4", contextInfo: NEWSLETTER_CONTEXT }
+            : { image: buf, caption: capt, contextInfo: NEWSLETTER_CONTEXT },
           { quoted: m }
         );
       }
@@ -411,7 +486,7 @@ const threads = {
     } catch (err) {
       console.error("[THREADS_DL_ERR]", err);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      await m.reply(`_Terjadi kesalahan API:_ ${err.response?.data?.error || err.message}`);
+      await m.reply(res.error(`Gagal mengambil media Threads: ${err.response?.data?.error || err.message}`));
     }
   },
 };

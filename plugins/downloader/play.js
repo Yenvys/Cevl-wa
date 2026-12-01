@@ -22,35 +22,7 @@ const escapeHtml = (text = "") =>
 const isYouTubeUrl = (text = "") => /(?:youtube\.com|youtu\.be)/i.test(text);
 
 async function resolveAudio(videoUrl) {
-  // Engine 1: Jerexd API
-  const apiKey = process.env.JEREXD_API_KEY || "jere_DnweAe3Ogt6N";
-  if (apiKey) {
-    try {
-      const { data } = await axios.get(
-        `https://api.jerexd.my.id/api/downloader/youtube?apikey=${apiKey}&url=${encodeURIComponent(videoUrl)}&format=mp3`,
-        { timeout: 25000 }
-      );
-      if (data?.status && data.result?.download) {
-        const audioRes = await axios.get(data.result.download, {
-          responseType: "arraybuffer",
-          timeout: 45000,
-        });
-        const buffer = Buffer.from(audioRes.data);
-        if (buffer.length > 0 && buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
-          return {
-            buffer,
-            title: data.result.title,
-            duration: data.result.duration,
-            url: data.result.download,
-          };
-        }
-      }
-    } catch (err) {
-      console.warn("[PLAY] Jerexd resolver failed, trying OmDownloader:", err.message);
-    }
-  }
-
-  // Engine 2: OmDownloader
+  // Engine 1: OmDownloader
   try {
     const data = await omDownloader.resolve(videoUrl);
     const audioFmt = data.formats?.find((f) => f.kind === "audio" && f.dl);

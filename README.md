@@ -6,17 +6,19 @@ Cevl adalah bot WhatsApp multi-fitur yang ditulis dalam Node.js menggunakan libr
 
 | Kategori | Fitur |
 |----------|-------|
-| **AI** | Google Gemini integration (`.ai`) |
-| **Downloader** | YouTube, TikTok, Instagram, Threads, Facebook, Twitter/X, dll |
-| **Grup** | Autoclose, Antilink, Welcome & Goodbye, Leaderboard |
-| **RPG** | Uang, Inventory, Leveling, Market |
-| **Tools** | Sticker maker, Image search, Pinterest, Calculator |
-| **Owner** | Eval, Exec, Mode, Prefix, Whitelist management |
-| **Sistem** | Plugin hot reload, Rate limiting, Auto-backup database |
+| **AI** | Google Gemini (`.ai`), DeepSeek, Web/Text Summarizer |
+| **Downloader** | YouTube (`ytdl`, `play`), TikTok, Instagram, Threads, Facebook, Twitter/X, MediaFire, Pixeldrain, Krakenfiles, Mp4Upload |
+| **Search** | Google News, Google Image, Google Scholar, Google Lens, Wikipedia, Pinterest, Spotify, Apple Music, Sticker.ly, iQIYI, WeTV, LK21, Loklok |
+| **Grup** | Autoclose, Antilink, Antiraid, Welcome & Goodbye, Leaderboard, Mute/Warn |
+| **Games** | Chess, Math Quiz, Tebak Gambar, Tebak Kata, Tetris, TicTacToe |
+| **RPG** | Profil, Wallet & Bank, Market & Inventory, Bursa Kerja, Interview & Kerja |
+| **Tools** | Sticker/StickerPack/Crop, Brat/QC/SMeme, HD Img/Vid, RemoveBG, OCR, Transcribe, TTS, Translate, Compress/Convert Media, Speedtest |
+| **Owner** | Eval, Exec (Sandbox Read-Only), File Manager (`data/doc`), Broadcast, Mode, Prefix, Whitelist |
+| **Sistem** | Plugin hot reload (single & multi-export), Rate limiting, Auto-backup database |
 
 ## Persyaratan
 
-- **Node.js** v18+ (LTS recommended: v20 atau v22)
+- **Node.js** v20+ (direkomendasikan v22 LTS)
 - **Git**
 - **FFmpeg** (diperlukan untuk fitur media — sticker, audio conversion, dll)
 
@@ -80,18 +82,23 @@ Saat pertama kali berjalan, pilih metode login:
 │   ├── database.js      # SQLite database
 │   ├── helper.js        # Media processing & socket wrapper
 │   ├── button.js        # Interactive button builder
+│   ├── defender.js      # Group protection / anti-raid
+│   ├── omdown.js        # Multi-platform media downloader client
 │   ├── logger.js        # Colored console logger
 │   ├── response.js      # Standardized response messages
-│   └── utils.js         # Utility functions & middleware
+│   ├── utils.js         # Utility functions & middleware
+│   ├── lib/             # WebP, Sticker.ly, StickerPack, Blacklist helpers
+│   ├── rpg/             # RPG core, jobs & database schema
+│   └── scrape/          # BackgroundRemover, DeepSeek, YTMusic scrapers
 └── data/                # Runtime data (auto-generated)
-    ├── session_*/        # WhatsApp session
-    ├── db/               # SQLite database + backups
-    └── tmp/              # Temporary files
+    ├── session_*/       # WhatsApp session
+    ├── db/              # SQLite database + backups
+    └── tmp/             # Temporary files
 ```
 
 ## Cara Menambahkan Command Baru
 
-Buat file `.js` baru di `/plugins/` atau sub-direktorinya. Bot akan otomatis memuat tanpa restart!
+Buat file `.js` baru di `/plugins/` atau sub-direktorinya. Anda bisa mengekspor satu object command maupun array berisi banyak command (`export default [cmd1, cmd2]`). Bot akan otomatis memuat tanpa restart!
 
 ```javascript
 export default {
@@ -109,6 +116,8 @@ export default {
 
 ## Keamanan & Stabilitas
 
+- **Sandboxed Exec (`$`)** — Terminal owner dijalankan dalam mode read-only allowlist tanpa shell interpreter, memblokir path sensitif (`.env`, `auth*`, `store.json`)
+- **Isolated File Manager (`fm`)** — Akses file dikunci ke direktori `data/doc/`
 - **Rate Limiting** — Cooldown 3 detik per user untuk mencegah spam
 - **Auto-Backup** — Database otomatis di-backup setiap 24 jam (7 backup terakhir)
 - **Memory Cleanup** — Pembersihan otomatis untuk mencegah memory leak
