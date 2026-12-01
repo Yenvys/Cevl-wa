@@ -6,7 +6,7 @@ import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { downloadMediaMessage } from "baileys";
 import { writeExifImg, writeExifVid, addExif } from "../../src/lib/webp.js";
 import { sendCustomStickerPack, classifySticker } from "../../src/lib/stickerpack.js";
-import { config } from "../../config.js";
+import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 import { getAlbumMessages, albumCache, createTemp, cleanup } from "../../src/helper.js";
 

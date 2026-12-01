@@ -2,7 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { downloadContentFromMessage } from "baileys";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { config } from "../../config.js";
+import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 
 const MODEL = config.geminiModel || "gemini-2.0-flash";

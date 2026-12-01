@@ -1,5 +1,5 @@
 import { proto } from "baileys";
-import { config } from "../../config.js";
+import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 import { normJid, resolveTargets } from "../../src/utils.js";
 

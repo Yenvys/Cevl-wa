@@ -19,7 +19,7 @@ import os from "node:os";
 import sharp from "sharp";
 import WebP from "node-webpmux";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
-import { config } from "../../config.js";
+import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 import { store, audioStickerCache } from "../../src/helper.js";
 import {

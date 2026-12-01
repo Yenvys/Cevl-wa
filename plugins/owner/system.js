@@ -3,7 +3,7 @@ import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { config } from "../../config.js";
+import { config } from "../../src/config.js";
 import { getLidMapping } from "../../src/database.js";
 import { getMedia, sendMultiContact } from "../../src/helper.js";
 import { res } from "../../src/response.js";
@@ -152,7 +152,7 @@ const setnamebotPlugin = {
       }
 
       config.botName = input;
-      const configPath = path.join(process.cwd(), "config.js");
+      const configPath = path.join(process.cwd(), "src", "config.js");
       if (fs.existsSync(configPath)) {
         let fileContent = fs.readFileSync(configPath, "utf-8");
         fileContent = fileContent.replace(/botName:\s*["'][^"']*["']/, `botName: "${input.replace(/"/g, '\\"')}"`);
@@ -243,7 +243,7 @@ const ownPlugin = {
 
       const finalJid = rawJid.endsWith("@lid") ? (await getLidMapping(rawJid)) || rawJid : rawJid;
       const targetNum = finalJid.split("@")[0];
-      const configPath = path.resolve("./config.js");
+      const configPath = path.resolve("./src/config.js");
 
       if (!/^\d{10,15}$/.test(targetNum)) return m.reply(res.warn("Format nomor tidak valid (harus 10-15 digit angka)."));
 

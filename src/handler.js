@@ -13,7 +13,7 @@ import {
   deleteAfk,
 } from "./database.js";
 import { serialize } from "./serialize.js";
-import { config } from "../config.js";
+import { config } from "./config.js";
 import { groupCache, saveViewOnceMessage, getRawMessageFromStoreById, getMessageFromStoreById } from "./helper.js";
 import { runDefender } from "./defender.js";
 

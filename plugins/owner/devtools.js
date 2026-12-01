@@ -1,13 +1,92 @@
-import { exec } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { mkdir, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import util from "node:util";
 import mimes from "mime-types";
 import { res } from "../../src/response.js";
 
-const ROOT_DIR = join(process.cwd(), "data", "doc");
+const WORKSPACE_DIR = process.cwd();
+const ROOT_DIR = join(WORKSPACE_DIR, "data", "doc");
 const isSafePath = (target) => target === ROOT_DIR || target.startsWith(ROOT_DIR + sep);
+const isInsideWorkspace = (target) => target === WORKSPACE_DIR || target.startsWith(WORKSPACE_DIR + sep);
+
+const SHELL_META_REGEX = /[;&|`$><\r\n]/;
+const SENSITIVE_ARG_REGEX = /(^|[\\/])(\.env(\..*)?|auth.*|creds.*|session.*|store\.json|.*\.pem|.*\.key)$/i;
+
+const SANDBOX_RULES = {
+  ls: { allowFlags: true, maxArgs: 3 },
+  git: { subcommands: new Set(["status", "log", "branch", "diff", "show", "remote", "rev-parse", "--version"]) },
+  node: { flagsOnly: new Set(["-v", "--version"]) },
+  npm: { subcommands: new Set(["-v", "--version", "list", "ls", "outdated"]) },
+  pm2: { subcommands: new Set(["status", "list", "ls", "jlist", "show", "logs", "describe"]) },
+  df: { allowFlags: true, maxArgs: 2 },
+  free: { allowFlags: true, maxArgs: 2 },
+  uptime: { allowFlags: true, maxArgs: 2 },
+  uname: { allowFlags: true, maxArgs: 2 },
+  whoami: { maxArgs: 0 },
+  date: { maxArgs: 1 },
+  hostname: { maxArgs: 1 },
+  ps: { allowFlags: true, maxArgs: 2 },
+};
+
+function parseSandboxArgs(input) {
+  const args = [];
+  const regex = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match;
+  while ((match = regex.exec(input)) !== null) {
+    args.push(match[1] ?? match[2] ?? match[3]);
+  }
+  return args;
+}
+
+function validateSandboxCommand(rawQuery) {
+  if (SHELL_META_REGEX.test(rawQuery)) {
+    return { ok: false, reason: "Operator shell (;, &&, ||, |, >, <, $, `) diblokir di mode sandbox." };
+  }
+
+  const tokens = parseSandboxArgs(rawQuery);
+  if (!tokens.length) return { ok: false, reason: "Perintah kosong." };
+
+  const cmd = tokens[0].toLowerCase();
+  const args = tokens.slice(1);
+
+  for (const arg of args) {
+    if (SENSITIVE_ARG_REGEX.test(arg) || arg.includes("..")) {
+      return { ok: false, reason: `Akses ke argumen/path sensitif "${arg}" ditolak.` };
+    }
+    if (!arg.startsWith("-")) {
+      if (isAbsolute(arg)) {
+        return { ok: false, reason: `Path absolut "${arg}" tidak diizinkan di sandbox.` };
+      }
+      const resolved = resolve(WORKSPACE_DIR, arg);
+      if (!isInsideWorkspace(resolved)) {
+        return { ok: false, reason: `Path "${arg}" berada di luar direktori bot.` };
+      }
+    }
+  }
+
+  const rule = SANDBOX_RULES[cmd];
+  if (!rule) {
+    const allowedList = ["tree", "pwd", ...Object.keys(SANDBOX_RULES)].join(", ");
+    return { ok: false, reason: `Perintah "${cmd}" tidak diizinkan.\nSandbox allowlist: \`${allowedList}\`` };
+  }
+
+  if (rule.maxArgs !== undefined && args.length > rule.maxArgs) {
+    return { ok: false, reason: `Terlalu banyak argumen untuk "${cmd}" (maks ${rule.maxArgs}).` };
+  }
+  if (rule.flagsOnly && (!args.length || !args.every((a) => rule.flagsOnly.has(a)))) {
+    return { ok: false, reason: `Hanya flag ${[...rule.flagsOnly].join(", ")} yang diizinkan untuk "${cmd}".` };
+  }
+  if (rule.subcommands) {
+    const sub = args[0];
+    if (!sub || !rule.subcommands.has(sub)) {
+      return { ok: false, reason: `Subcommand "${cmd} ${sub || ""}" tidak diizinkan.\nDiizinkan: \`${[...rule.subcommands].join(", ")}\`` };
+    }
+  }
+
+  return { ok: true, cmd, args };
+}
 
 const evalPlugin = {
   cmd: ["eval", ">"],
@@ -40,26 +119,55 @@ const evalPlugin = {
 const execPlugin = {
   cmd: ["exec", "$"],
   category: "owner",
-  desc: "Execute Shell command (timeout: 30s)",
+  desc: "Execute read-only Sandbox command (timeout: 10s)",
   exec: async (m, { query, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
-    if (!query) return m.reply(res.format(m.prefix, command, "ls -la", "Masukkan baris perintah terminal shell (Timeout: 30s)", "Mengeksekusi baris perintah shell sistem"));
+    if (!query) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          command,
+          ["git status", "ls -la", "df -h", "pm2 status", "tree src"],
+          "Sandbox terminal read-only (operator shell & path sensitif diblokir, timeout 10s)",
+          "Menjalankan perintah diagnostik dalam sandbox"
+        )
+      );
+    }
 
-    if (query.startsWith("tree")) {
-      const dirTarget = query.replace(/^tree/, "").trim() || ".";
+    const trimmed = query.trim();
+    if (trimmed === "pwd") return m.reply(`\`\`\`${WORKSPACE_DIR}\`\`\``);
+
+    if (trimmed === "tree" || trimmed.startsWith("tree ")) {
+      const dirTarget = trimmed.replace(/^tree/, "").trim() || ".";
+      if (dirTarget.includes("..") || isAbsolute(dirTarget) || SENSITIVE_ARG_REGEX.test(dirTarget)) {
+        return m.reply(res.warn("Path tree di luar workspace atau sensitif ditolak sandbox."));
+      }
+      const resolved = resolve(WORKSPACE_DIR, dirTarget);
+      if (!isInsideWorkspace(resolved)) return m.reply(res.warn("Path di luar direktori bot."));
       return m.reply(`\`\`\`${m.tree(dirTarget)}\`\`\``);
     }
 
-    exec(query, { timeout: 30000, maxBuffer: 1024 * 512 }, (err, stdout, stderr) => {
+    const check = validateSandboxCommand(trimmed);
+    if (!check.ok) return m.reply(res.warn(check.reason));
+
+    const safeEnv = {
+      PATH: process.env.PATH,
+      LANG: process.env.LANG || "en_US.UTF-8",
+      TERM: "dumb",
+      NODE_ENV: process.env.NODE_ENV || "production",
+      TZ: process.env.TZ || "Asia/Jakarta",
+    };
+
+    execFile(check.cmd, check.args, { cwd: WORKSPACE_DIR, env: safeEnv, timeout: 10000, maxBuffer: 1024 * 256 }, (err, stdout, stderr) => {
       if (err) {
-        if (err.killed) return m.reply("```⏱️ Timeout: Eksekusi melebihi 30 detik.```");
+        if (err.killed) return m.reply("```⏱️ Timeout: Eksekusi sandbox melebihi 10 detik.```");
         return m.reply(`\`\`\`ERROR\n\n${err.message}\`\`\``);
       }
-      if (stderr) return m.reply(`\`\`\`STDERR\n\n${stderr}\`\`\``);
+      if (stderr && !stdout) return m.reply(`\`\`\`STDERR\n\n${stderr.trim().slice(0, 3500)}\`\`\``);
 
-      const out = stdout?.trim();
-      if (!out) return m.reply("```Eksekusi sukses tanpa Output.```");
-      const truncated = out.length > 4000 ? `${out.slice(0, 4000)}\n\n... (output dipotong, terlalu panjang)` : out;
+      const out = (stdout || "").trim();
+      if (!out) return m.reply("```Eksekusi sandbox sukses tanpa output.```");
+      const truncated = out.length > 3500 ? `${out.slice(0, 3500)}\n\n... (output dipotong)` : out;
       return m.reply(`\`\`\`${truncated}\`\`\``);
     });
   },

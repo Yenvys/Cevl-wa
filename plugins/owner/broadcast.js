@@ -10,7 +10,7 @@ import {
   jidNormalizedUser,
   prepareWAMessageMedia,
 } from "baileys";
-import { config } from "../../config.js";
+import { config } from "../../src/config.js";
 import { audioStickerCache, ensureAudioStickerPatched, getRawMessageFromStoreById, store } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import { getInputText } from "../../src/utils.js";

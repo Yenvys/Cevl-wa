@@ -58,30 +58,10 @@ Saat pertama kali berjalan, pilih metode login:
 1. **Pairing Code** — Masukkan nomor WA, lalu input kode di WhatsApp > Tautkan Perangkat
 2. **QR Code** — Scan QR code dari terminal
 
-## Docker (Opsional)
-
-```bash
-docker build -t cevl-bot .
-docker run -d --name cevl --env-file .env -v ./data:/app/data cevl-bot
-```
-
-## PM2 — Production (Opsional)
-
-```bash
-npm install -g pm2
-pm2 start ecosystem.config.cjs
-pm2 save
-```
-
-PM2 akan otomatis restart bot jika crash, dengan memory limit 500MB.
-
 ## Struktur Folder
 
 ```
 ├── main.js              # Entry point
-├── config.js            # Konfigurasi bot (prefix, mode, owner)
-├── ecosystem.config.cjs # PM2 production config
-├── Dockerfile           # Docker deployment
 ├── plugins/             # Semua command/fitur bot
 │   ├── ai/              # AI commands
 │   ├── downloader/      # Media downloader
@@ -89,10 +69,11 @@ PM2 akan otomatis restart bot jika crash, dengan memory limit 500MB.
 │   ├── group/           # Group management
 │   ├── owner/           # Owner-only commands
 │   ├── rpg/             # RPG game system
-│   ├── search/          # Search engines
+│   ├── search/          # Search & streaming engines
 │   ├── tools/           # Utility tools
 │   └── class/           # Class-based features
 ├── src/                 # Core library
+│   ├── config.js        # Konfigurasi bot (prefix, mode, owner)
 │   ├── handler.js       # Plugin loader & message router
 │   ├── client.js        # Baileys socket & reconnect
 │   ├── serialize.js     # Message serializer

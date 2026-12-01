@@ -16,7 +16,7 @@ import { PassThrough, Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import fetch from "node-fetch";
 import { execFile } from "node:child_process";
-import config from "../config.js";
+import config from "./config.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
