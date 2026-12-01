@@ -23,3 +23,24 @@ export const Midware = {
   isAdmin: (m) => !!m.isAdmin,
   isBotAdmin: (m) => !!m.isBotAdmin,
 };
+
+export const normJid = (jid) => String(jid || "").split("@")[0].split(":")[0];
+
+export function getQuotedText(m) {
+  const q = m?.quoted;
+  if (!q) return "";
+  return q.text || q.caption || q.description || q.body || q.msg?.caption || q.msg?.text || "";
+}
+
+export function getInputText(m, { query, text, args } = {}) {
+  return (query || text || args?.join(" ") || m?.query || getQuotedText(m) || "").trim();
+}
+
+export function resolveTargets(m, query) {
+  const targets = m?.quoted ? [m.quoted.sender] : [...(m?.mentionedJid || [])];
+  if (query && !targets.length) {
+    const cleanNum = String(query).replace(/[^0-9]/g, "");
+    if (cleanNum.length >= 6) targets.push(`${cleanNum}@s.whatsapp.net`);
+  }
+  return targets.filter(Boolean);
+}

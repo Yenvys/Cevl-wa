@@ -70,6 +70,8 @@ export class Handler {
       if ((event === "add" || event === "change") && loc.endsWith(".js")) {
         this.log.info(`Plugin Updated: ${path.basename(loc)}`);
         this._loadPlugin(loc);
+      } else if (event === "unlink" && loc.endsWith(".js")) {
+        this._unloadPlugin(loc);
       }
     });
 
@@ -80,26 +82,43 @@ export class Handler {
     });
   }
 
+  _unloadPlugin(loc) {
+    for (const [key, oldPlugin] of this.plugins.entries()) {
+      if (oldPlugin?._loc === loc) {
+        for (const [alias, aliasedPlugin] of this.aliases.entries()) {
+          if (aliasedPlugin === oldPlugin) this.aliases.delete(alias);
+        }
+        this.plugins.delete(key);
+      }
+    }
+  }
+
   async _loadPlugin(loc) {
     try {
       const name = path.basename(loc, ".js");
-      const oldPlugin = this.plugins.get(name);
-      if (oldPlugin) {
-        for (const [alias, plugin] of this.aliases.entries()) {
-          if (plugin === oldPlugin) this.aliases.delete(alias);
-        }
-      }
+      this._unloadPlugin(loc);
 
-      const { default: plugin } = await import(`${pathToFileURL(loc).href}?t=${Date.now()}`);
-      if (plugin?.exec) {
-        this.plugins.set(name, plugin);
+      const { default: exported } = await import(`${pathToFileURL(loc).href}?t=${Date.now()}`);
+      const list = Array.isArray(exported) ? exported : exported ? [exported] : [];
+      let loadedCount = 0;
+
+      list.forEach((plugin, idx) => {
+        if (!plugin || typeof plugin !== "object") return;
+        if (!plugin.exec && !plugin.before && !plugin.after && !plugin.attach) return;
+
+        plugin._loc = loc;
+        const primary = Array.isArray(plugin.cmd) ? plugin.cmd[0] : plugin.cmd;
+        const pluginKey = list.length === 1 ? name : `${name}:${primary || idx}`;
+        this.plugins.set(pluginKey, plugin);
+
         if (plugin.cmd) {
           const cmds = Array.isArray(plugin.cmd) ? plugin.cmd : [plugin.cmd];
-          cmds.forEach((alias) => this.aliases.set(alias.toLowerCase(), plugin));
+          cmds.forEach((alias) => this.aliases.set(String(alias).toLowerCase(), plugin));
         }
-        return true;
-      }
-      return false;
+        loadedCount++;
+      });
+
+      return loadedCount > 0;
     } catch (e) {
       this.log.error("LOAD_PLUGIN", `${path.basename(loc)}: ${e.message}`);
       return false;

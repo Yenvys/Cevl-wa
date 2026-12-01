@@ -1,13 +1,71 @@
-import { readdir, mkdir, writeFile, unlink, readFile, rm } from "node:fs/promises";
-import { join, resolve, basename, dirname, relative, sep } from "node:path";
+import { exec } from "node:child_process";
 import fs from "node:fs";
+import { mkdir, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import util from "node:util";
 import mimes from "mime-types";
 import { res } from "../../src/response.js";
 
 const ROOT_DIR = join(process.cwd(), "data", "doc");
 const isSafePath = (target) => target === ROOT_DIR || target.startsWith(ROOT_DIR + sep);
 
-export default {
+const evalPlugin = {
+  cmd: ["eval", ">"],
+  category: "owner",
+  desc: "Evaluate JavaScript code (timeout: 10s)",
+  exec: async (m, { query, command }) => {
+    if (!m.isOwner) return m.reply(res.owner);
+    if (!query) return m.reply(res.format(m.prefix, command, "1 + 1", "Masukkan kode skrip JavaScript yang ingin dievaluasi (Timeout: 10s)", "Mengeksekusi kode skrip JavaScript"));
+
+    try {
+      const result = await Promise.race([
+        (async () => {
+          try {
+            return await eval(query);
+          } catch {
+            return await eval(`(async () => { ${query} })()`);
+          }
+        })(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("⏱️ Timeout: Eksekusi melebihi 10 detik.")), 10000)),
+      ]);
+
+      const output = typeof result !== "string" ? util.inspect(result, { depth: 1 }) : result;
+      await m.reply(String(output));
+    } catch (e) {
+      await m.reply(String(e));
+    }
+  },
+};
+
+const execPlugin = {
+  cmd: ["exec", "$"],
+  category: "owner",
+  desc: "Execute Shell command (timeout: 30s)",
+  exec: async (m, { query, command }) => {
+    if (!m.isOwner) return m.reply(res.owner);
+    if (!query) return m.reply(res.format(m.prefix, command, "ls -la", "Masukkan baris perintah terminal shell (Timeout: 30s)", "Mengeksekusi baris perintah shell sistem"));
+
+    if (query.startsWith("tree")) {
+      const dirTarget = query.replace(/^tree/, "").trim() || ".";
+      return m.reply(`\`\`\`${m.tree(dirTarget)}\`\`\``);
+    }
+
+    exec(query, { timeout: 30000, maxBuffer: 1024 * 512 }, (err, stdout, stderr) => {
+      if (err) {
+        if (err.killed) return m.reply("```⏱️ Timeout: Eksekusi melebihi 30 detik.```");
+        return m.reply(`\`\`\`ERROR\n\n${err.message}\`\`\``);
+      }
+      if (stderr) return m.reply(`\`\`\`STDERR\n\n${stderr}\`\`\``);
+
+      const out = stdout?.trim();
+      if (!out) return m.reply("```Eksekusi sukses tanpa Output.```");
+      const truncated = out.length > 4000 ? `${out.slice(0, 4000)}\n\n... (output dipotong, terlalu panjang)` : out;
+      return m.reply(`\`\`\`${truncated}\`\`\``);
+    });
+  },
+};
+
+const filemanagerPlugin = {
   cmd: ["filemanager", "fm"],
   category: "owner",
   desc: "File manager berbasis perintah dokumen.",
@@ -20,17 +78,10 @@ export default {
         res.format(
           m.prefix,
           `${command} <opsi>`,
-          [
-            "-ls <subfolder>",
-            "-mkdir <nama_folder>",
-            "-s <nama_berkas> [subfolder]",
-            "-cat <path_file>",
-            "-rm <path_file>",
-            "-rm -rf <path_folder>",
-          ],
+          ["-ls <subfolder>", "-mkdir <nama_folder>", "-s <nama_berkas> [subfolder]", "-cat <path_file>", "-rm <path_file>", "-rm -rf <path_folder>"],
           "Operasi pengelolaan berkas pada direktori doc server bot",
-          "Manajemen berkas dan direktori dokumen",
-        ),
+          "Manajemen berkas dan direktori dokumen"
+        )
       );
     }
 
@@ -46,17 +97,12 @@ export default {
         const buildTree = async (dir, prefix = "") => {
           let tree = "";
           const items = await readdir(dir, { withFileTypes: true });
-          const sorted = items.sort((a, b) =>
-            a.isDirectory() === b.isDirectory() ? a.name.localeCompare(b.name) : a.isDirectory() ? -1 : 1
-          );
-
+          const sorted = items.sort((a, b) => (a.isDirectory() === b.isDirectory() ? a.name.localeCompare(b.name) : a.isDirectory() ? -1 : 1));
           for (let i = 0; i < sorted.length; i++) {
             const item = sorted[i];
             const isLast = i === sorted.length - 1;
             tree += `${prefix}${isLast ? "   └── " : "   ├── "}${item.name}${item.isDirectory() ? "/" : ""}\n`;
-            if (item.isDirectory()) {
-              tree += await buildTree(join(dir, item.name), prefix + (isLast ? "    " : "   │   "));
-            }
+            if (item.isDirectory()) tree += await buildTree(join(dir, item.name), prefix + (isLast ? "    " : "   │   "));
           }
           return tree;
         };
@@ -149,3 +195,5 @@ export default {
     }
   },
 };
+
+export default [evalPlugin, execPlugin, filemanagerPlugin];
