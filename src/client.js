@@ -1,6 +1,7 @@
 import {
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   makeWASocket,
   useMultiFileAuthState,
@@ -25,7 +26,21 @@ const ask = (text) => {
   );
 };
 
-export async function startSock(sessionId, logger, onSocketReady, _retryCount = 0) {
+async function resolveLatestWaVersion(logger) {
+  try {
+    const waWeb = await fetchLatestWaWebVersion();
+    if (waWeb?.version?.length === 3 && !waWeb.error) {
+      return waWeb.version;
+    }
+  } catch (err) {
+    logger?.warn?.("WA_VER", `Gagal fetch WaWeb version: ${err.message}`);
+  }
+
+  const fallback = await fetchLatestBaileysVersion();
+  return fallback.version;
+}
+
+export async function startSock(sessionId, logger, onSocketReady, _retryCount = 0, _loginState = {}) {
   const MAX_RETRIES = 10;
   const dataDir = path.join(process.cwd(), "data");
   const sessionDir = path.join(dataDir, `session_${sessionId}`);
@@ -33,10 +48,35 @@ export async function startSock(sessionId, logger, onSocketReady, _retryCount = 
   if (!fsSync.existsSync(dataDir)) await fs.mkdir(dataDir, { recursive: true });
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-  const { version } = await fetchLatestBaileysVersion();
-  const silentLogger = pino({ level: "silent" });
 
-  let loginMethod = "";
+  let loginMethod = _loginState.loginMethod || "";
+  let phoneNumber = _loginState.phoneNumber || "";
+
+  // Tanyakan metode login SEBELUM membuka WebSocket agar handshake tidak timeout/putus saat menunggu input
+  if (!state.creds.registered && !loginMethod) {
+    console.log(`\n${chalk.cyan.bold("┌──────────────────────────────────┐")}`);
+    console.log(`${chalk.cyan.bold("│")}   PILIH METODE LOGIN :           ${chalk.cyan.bold("│")}`);
+    console.log(`${chalk.cyan.bold("│")}   1. Pairing Code (Nomor WA)     ${chalk.cyan.bold("│")}`);
+    console.log(`${chalk.cyan.bold("│")}   2. QR Code (Scan)              ${chalk.cyan.bold("│")}`);
+    console.log(`${chalk.cyan.bold("└──────────────────────────────────┘")}`);
+
+    loginMethod = await ask(chalk.yellow.bold(" Masukkan pilihan (1/2): "));
+
+    if (loginMethod === "1") {
+      phoneNumber = process.env.PAIRING_NUMBER || "";
+      if (!phoneNumber) {
+        phoneNumber = await ask(chalk.bgMagenta.white.bold(" Masukan Nomer Bot (Contoh: 628xxx): "));
+      }
+      phoneNumber = phoneNumber.replace(/[^\d]/g, "");
+      if (!phoneNumber) {
+        logger.error("PAIRING", "Nomor WhatsApp tidak valid.");
+        process.exit(1);
+      }
+    }
+  }
+
+  const version = await resolveLatestWaVersion(logger);
+  const silentLogger = pino({ level: "silent" });
 
   const sock = makeWASocket({
     version,
@@ -57,48 +97,36 @@ export async function startSock(sessionId, logger, onSocketReady, _retryCount = 
     getMessage: async (key) => (await getMessageFromStoreById(key.id)) || { conversation: "hello" },
   });
 
-  if (!sock.authState.creds.registered) {
-    console.log(`\n${chalk.cyan.bold("┌──────────────────────────────────┐")}`);
-    console.log(`${chalk.cyan.bold("│")}   PILIH METODE LOGIN :           ${chalk.cyan.bold("│")}`);
-    console.log(`${chalk.cyan.bold("│")}   1. Pairing Code (Nomor WA)     ${chalk.cyan.bold("│")}`);
-    console.log(`${chalk.cyan.bold("│")}   2. QR Code (Scan)              ${chalk.cyan.bold("│")}`);
-    console.log(`${chalk.cyan.bold("└──────────────────────────────────┘")}`);
-
-    loginMethod = await ask(chalk.yellow.bold(" Masukkan pilihan (1/2): "));
-
-    if (loginMethod === "1") {
-      let phoneNumber = process.env.PAIRING_NUMBER;
-      if (!phoneNumber) {
-        phoneNumber = await ask(chalk.bgMagenta.white.bold(" Masukan Nomer Bot (Contoh: 628xxx): "));
-      }
-
-      const requestPairing = async (retries = 0) => {
-        try {
-          await new Promise((r) => setTimeout(r, 3000));
-          const rawCode = await sock.requestPairingCode(phoneNumber.replace(/[^\d]/g, ""), "WUWUWAWA");
-          const code = rawCode?.match(/.{1,4}/g)?.join("-") || rawCode;
-          console.log(`\n${chalk.black(chalk.bgCyan.bold(` Pairing Code: ${code} `))}\n`);
-        } catch (e) {
-          if (retries < 5) {
-            console.log(chalk.yellow(`[RETRY] Menunggu socket siap untuk pairing... (${retries + 1}/5)`));
-            requestPairing(retries + 1);
-          } else {
-            logger.error("PAIRING", "Gagal request pairing code setelah 5 percobaan.");
-          }
-        }
-      };
-      requestPairing();
-    }
-  }
-
   sock.ev.on("creds.update", saveCreds);
+
+  let pairingRequested = false;
+
+  const requestPairing = async (retries = 0) => {
+    try {
+      const rawCode = await sock.requestPairingCode(phoneNumber, "WUWUWAWA");
+      const code = rawCode?.match(/.{1,4}/g)?.join("-") || rawCode;
+      console.log(`\n${chalk.black(chalk.bgCyan.bold(` Pairing Code: ${code} `))}\n`);
+    } catch (e) {
+      if (retries < 5) {
+        console.log(chalk.yellow(`[RETRY] Menunggu socket siap untuk pairing... (${retries + 1}/5) - ${e?.message || e}`));
+        setTimeout(() => requestPairing(retries + 1), 3000);
+      } else {
+        logger.error("PAIRING", `Gagal request pairing code setelah 5 percobaan: ${e?.message || e}`);
+      }
+    }
+  };
 
   return new Promise((resolve, reject) => {
     sock.ev.on("connection.update", async (update) => {
       const { connection, lastDisconnect, qr } = update;
 
-      if (qr && !sock.authState.creds.registered && loginMethod === "2") {
-        qrcode.generate(qr, { small: true });
+      if (qr && !sock.authState.creds.registered) {
+        if (loginMethod === "1" && !pairingRequested) {
+          pairingRequested = true;
+          requestPairing();
+        } else if (loginMethod === "2") {
+          qrcode.generate(qr, { small: true });
+        }
       }
 
       if (connection === "open") {
@@ -134,7 +162,9 @@ export async function startSock(sessionId, logger, onSocketReady, _retryCount = 
         const delay = Math.min(5000 * Math.pow(2, _retryCount), 60000);
         console.log(chalk.yellow(`\n[RECONNECT] Percobaan ${_retryCount + 1}/${MAX_RETRIES} dalam ${delay / 1000}s...`));
         setTimeout(() => {
-          startSock(sessionId, logger, onSocketReady, _retryCount + 1).then(resolve).catch(reject);
+          startSock(sessionId, logger, onSocketReady, _retryCount + 1, { loginMethod, phoneNumber })
+            .then(resolve)
+            .catch(reject);
         }, delay);
       }
     });
