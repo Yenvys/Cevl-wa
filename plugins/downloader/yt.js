@@ -9,6 +9,7 @@ import yts from "yt-search";
 import { res } from "../../src/response.js";
 import { sendButton } from "../../src/button.js";
 import { OmDownloader } from "../../src/omdown.js";
+import ytMusic from "../../src/scrape/ytmusic.js";
 
 const omDownloader = new OmDownloader();
 const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
@@ -109,6 +110,22 @@ async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
     }
   } catch (err) {
     console.warn("[YT] OmDownloader fallback error:", err.message);
+  }
+
+  // Backup 3 (Audio MP3): YouTube Music Innertube
+  if (targetType === "mp3") {
+    try {
+      const ytm = await ytMusic.download(youtubeUrl, { format: "m4a" });
+      if (ytm?.downloadUrl) {
+        return {
+          type: "audio",
+          title: ytm.title || "YouTube Audio",
+          fileUrl: ytm.downloadUrl,
+        };
+      }
+    } catch (err) {
+      console.warn("[YT] YouTube Music backup error:", err.message);
+    }
   }
 
   throw new Error("Gagal mengambil media YouTube dari server.");

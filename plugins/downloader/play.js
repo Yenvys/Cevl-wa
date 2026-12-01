@@ -3,10 +3,13 @@ import { spawn } from "node:child_process";
 import yts from "yt-search";
 import sharp from "sharp";
 import axios from "axios";
+import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { res } from "../../src/response.js";
 import { OmDownloader } from "../../src/omdown.js";
+import ytMusic from "../../src/scrape/ytmusic.js";
 
 const omDownloader = new OmDownloader();
+const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
 
 const MAX_ORIGINAL_AUDIO_SIZE = 25 * 1024 * 1024;
 const MAX_COMPRESSED_AUDIO_SIZE = 6 * 1024 * 1024;
@@ -63,7 +66,22 @@ async function resolveAudio(videoUrl) {
       }
     }
   } catch (err) {
-    console.warn("[PLAY] OmDownloader resolver failed:", err.message);
+    console.warn("[PLAY] OmDownloader resolver failed, trying YouTube Music backup:", err.message);
+  }
+
+  // Engine 3 (Backup): YouTube Music Innertube
+  try {
+    const ytm = await ytMusic.download(videoUrl, { format: "mp3", buffer: true });
+    if (ytm?.buffer?.length > 0 && ytm.buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
+      return {
+        buffer: ytm.buffer,
+        title: ytm.title,
+        duration: ytm.duration,
+        url: ytm.downloadUrl,
+      };
+    }
+  } catch (err) {
+    console.warn("[PLAY] YouTube Music backup failed:", err.message);
   }
 
   throw new Error("Gagal mengambil audio dari YouTube. Silakan coba beberapa saat lagi.");
@@ -72,7 +90,7 @@ async function resolveAudio(videoUrl) {
 function compressAudio(inputBuffer) {
   return new Promise((resolve, reject) => {
     const ffmpegProc = spawn(
-      "ffmpeg",
+      ffmpegPath,
       ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vn", "-c:a", "libopus", "-b:a", "17k", "-ar", "48000", "-ac", "1", "-application", "audio", "-f", "ogg", "pipe:1"],
       { stdio: ["pipe", "pipe", "pipe"] }
     );
