@@ -26,6 +26,7 @@ export default {
     // 1. Kick All Non-Admin
     if (isAll) {
       await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+      let waitMsg = null;
 
       try {
         const meta = await sock.groupMetadata(m.from).catch(() => null);
@@ -49,16 +50,25 @@ export default {
 
         if (targets.length === 0) {
           await sock.sendMessage(m.from, { react: { text: "ℹ️", key: m.key } });
-          return m.reply("ℹ️ Tidak ada member non-admin yang bisa dikeluarkan.");
+          return m.reply(res.empty("Tidak ada member non-admin yang bisa dikeluarkan."));
         }
 
-        await m.reply(`⏳ Mengeluarkan *${targets.length}* member non-admin dari grup...`);
+        waitMsg = await m.reply(`_Mengeluarkan *${targets.length}* member non-admin dari grup..._`);
         await sock.groupParticipantsUpdate(m.from, targets, "remove");
         await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-        return m.reply(`✅ Berhasil mengeluarkan *${targets.length}* member non-admin dari grup!`);
+        return sock.sendMessage(m.from, {
+          text: res.success(`Berhasil mengeluarkan *${targets.length}* member non-admin dari grup.`),
+          edit: waitMsg.key,
+        });
       } catch (err) {
         console.error("[KICKALL ERROR]", err);
         await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
+        if (waitMsg?.key) {
+          return sock.sendMessage(m.from, {
+            text: res.error(`Gagal mengeluarkan member: ${err.message}`),
+            edit: waitMsg.key,
+          });
+        }
         return m.reply(res.error(`Gagal mengeluarkan member: ${err.message}`));
       }
     }
