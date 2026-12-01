@@ -122,39 +122,48 @@ async function uploadMediaCatbox(buffer) {
   }
 }
 
-const PINTEREST_AUTH_COOKIE = process.env.PINTEREST_AUTH_COOKIE || "";
 const sentImageHistory = new Map();
 const MAX_HISTORY_SIZE = 10;
 
 async function getPinterestImages(query, pageCount = 1, pageSize = 30) {
-  if (!PINTEREST_AUTH_COOKIE || PINTEREST_AUTH_COOKIE.length < 50) {
+  const cookie = process.env.PINTEREST_AUTH_COOKIE || "";
+  if (!cookie || cookie.length < 50) {
     throw new Error("Cookie Pinterest belum diatur / tidak valid.");
   }
 
+  const csrfMatch = cookie.match(/csrftoken=([^;]+)/);
+  const csrfToken = csrfMatch ? csrfMatch[1].trim() : "";
+
   const baseUrl = "https://id.pinterest.com/resource/BaseSearchResource/get/";
+  const encodedQuery = encodeURIComponent(query);
+  const sourceUrl = `/search/pins/?q=${encodedQuery}&rs=typed`;
   const headers = {
     "X-Requested-With": "XMLHttpRequest",
+    ...(csrfToken ? { "X-CSRFToken": csrfToken } : {}),
+    "X-Pinterest-AppState": "active",
+    "X-Pinterest-Source-Url": sourceUrl,
+    "X-Pinterest-PWS-Handler": "www/search/[scope].js",
     Accept: "application/json, text/javascript, */*; q=0.01",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-    Referer: `https://id.pinterest.com/search/pins/?rs=typed&q=${encodeURIComponent(query)}`,
-    Cookie: PINTEREST_AUTH_COOKIE,
+    "User-Agent": SEARCH_UA,
+    Origin: "https://id.pinterest.com",
+    Referer: `https://id.pinterest.com${sourceUrl}`,
+    Cookie: cookie,
   };
 
   let bookmark = null;
   const allPins = [];
-  const encodedQuery = encodeURIComponent(query);
 
   for (let i = 0; i < pageCount; i++) {
     const options = {
       appliedProductFilters: "---",
       query,
       scope: "pins",
-      source_url: `/search/pins/?q=${encodedQuery}&rs=typed`,
+      source_url: sourceUrl,
       page_size: pageSize,
       ...(bookmark && { bookmark }),
     };
 
-    const url = `${baseUrl}?source_url=/search/pins/?q=${encodedQuery}&rs=typed&data=${encodeURIComponent(JSON.stringify({ options, context: {} }))}&_=${Date.now()}`;
+    const url = `${baseUrl}?source_url=${encodeURIComponent(sourceUrl)}&data=${encodeURIComponent(JSON.stringify({ options, context: {} }))}&_=${Date.now()}`;
     const response = await fetch(url, { headers });
     if (!response.ok) throw new Error(`Status ${response.status}`);
 
@@ -166,7 +175,7 @@ async function getPinterestImages(query, pageCount = 1, pageSize = 30) {
     const pins = rawData
       .map((pin) => ({
         image: pin.images?.["736x"]?.url || pin.images?.orig?.url || null,
-        link: pin.id ? `https://id.pinterest.com/pin/${pin.id}` : null,
+        link: pin.id ? `https://id.pinterest.com/pin/${pin.id}` : "https://id.pinterest.com",
       }))
       .filter((v) => v.image);
 
@@ -175,6 +184,17 @@ async function getPinterestImages(query, pageCount = 1, pageSize = 30) {
   }
 
   return [...new Map(allPins.map((v) => [v.image, v])).values()];
+}
+
+async function searchPinterestFallback(query) {
+  const results = await googleImageSearch(`${query} site:pinterest.com`);
+  return results
+    .filter((r) => /^https?:\/\//i.test(r.url))
+    .slice(0, 15)
+    .map((r) => ({
+      image: r.url,
+      link: /^https?:\/\//i.test(r.source) ? r.source : "https://id.pinterest.com",
+    }));
 }
 
 function pickUniquePin(chatId, pins) {
@@ -518,15 +538,20 @@ const pint = {
       );
     }
 
-    if (!PINTEREST_AUTH_COOKIE || PINTEREST_AUTH_COOKIE.length < 50) {
-      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return m.reply(res.warn("Cookie Pinterest belum diatur di environment."));
-    }
-
     await sock.sendMessage(m.from, { react: { text: "🔍", key: m.key } });
 
     try {
-      const pins = await getPinterestImages(query, 1);
+      let pins = [];
+      try {
+        pins = await getPinterestImages(query, 1);
+      } catch (pintErr) {
+        console.warn("[PINT_PRIMARY_FALLBACK]", pintErr.message);
+      }
+
+      if (!pins.length) {
+        pins = await searchPinterestFallback(query);
+      }
+
       if (!pins.length) throw new Error("Tidak ditemukan hasil");
 
       const used = new Set();
