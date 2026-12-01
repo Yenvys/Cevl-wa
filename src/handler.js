@@ -11,11 +11,13 @@ import {
   incrementGroupMessage,
   getAfk,
   deleteAfk,
+  isMemberMuted,
 } from "./database.js";
 import { serialize } from "./serialize.js";
 import { config } from "./config.js";
 import { groupCache, saveViewOnceMessage, getRawMessageFromStoreById, getMessageFromStoreById } from "./helper.js";
 import { runDefender } from "./defender.js";
+import { normJid } from "./utils.js";
 
 const formatDuration = (ms) => {
   const s = Math.floor(ms / 1000);
@@ -381,6 +383,21 @@ export class Handler {
         const settings = m.isGroup ? await getGroupSettings(m.from) : null;
 
         await runDefender(m, { sock, handler: this });
+
+        // Muted Member Check: hapus pesan otomatis & blokir seluruh akses bot
+        if (m.isGroup && !m.fromMe && !m.isOwner) {
+          const muteCandidates = [
+            normJid(m.sender),
+            normJid(rawMsg.key?.participant),
+            normJid(rawMsg.key?.participantAlt),
+          ].filter(Boolean);
+          if (isMemberMuted(m.from, muteCandidates)) {
+            if (m.isBotAdmin) {
+              await sock.sendMessage(m.from, { delete: m.key }).catch(() => {});
+            }
+            continue;
+          }
+        }
 
         // Auto Read
         if (this.autoread && !m.fromMe && m.from !== "status@broadcast") {

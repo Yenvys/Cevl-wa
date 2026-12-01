@@ -42,9 +42,17 @@ db.exec(`
     reason TEXT,
     time INTEGER
   );
+  CREATE TABLE IF NOT EXISTS group_muted_members (
+    group_jid TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    muted_by TEXT,
+    muted_at INTEGER,
+    PRIMARY KEY (group_jid, user_id)
+  );
   CREATE INDEX IF NOT EXISTS idx_whitelist ON group_settings(is_whitelist);
   CREATE INDEX IF NOT EXISTS idx_autoclose ON group_settings(auto_close);
   CREATE INDEX IF NOT EXISTS idx_contact_whitelist ON contacts(is_whitelist);
+  CREATE INDEX IF NOT EXISTS idx_muted_group ON group_muted_members(group_jid);
 `);
 
 try {
@@ -77,6 +85,15 @@ const stmts = {
   updateUserWlOnly: db.prepare("UPDATE contacts SET is_whitelist = ? WHERE jid = ?"),
   insertUserWl: db.prepare("INSERT INTO contacts (jid, pushname, is_whitelist) VALUES (?, ?, ?)"),
   getWlUsers: db.prepare("SELECT jid, pushname FROM contacts WHERE is_whitelist = 1"),
+  muteMember: db.prepare(
+    "INSERT OR REPLACE INTO group_muted_members (group_jid, user_id, muted_by, muted_at) VALUES (?, ?, ?, ?)"
+  ),
+  unmuteMember: db.prepare("DELETE FROM group_muted_members WHERE group_jid = ? AND user_id = ?"),
+  clearMutedMembers: db.prepare("DELETE FROM group_muted_members WHERE group_jid = ?"),
+  isMutedMember: db.prepare("SELECT 1 FROM group_muted_members WHERE group_jid = ? AND user_id = ?"),
+  getMutedMembers: db.prepare(
+    "SELECT user_id, muted_by, muted_at FROM group_muted_members WHERE group_jid = ? ORDER BY muted_at DESC"
+  ),
 };
 
 const updateGroupFieldStmts = {};
@@ -210,6 +227,34 @@ export function updateUserWhitelist(jid, value, pushname = "Unknown") {
 
 export function getWhitelistedUsers() {
   return stmts.getWlUsers.all();
+}
+
+export function muteGroupMember(groupJid, userId, mutedBy = null) {
+  if (!groupJid || !userId) return;
+  stmts.muteMember.run(groupJid, userId, mutedBy, Date.now());
+}
+
+export function unmuteGroupMember(groupJid, userId) {
+  if (!groupJid || !userId) return false;
+  return stmts.unmuteMember.run(groupJid, userId).changes > 0;
+}
+
+export function clearGroupMutedMembers(groupJid) {
+  if (!groupJid) return 0;
+  return stmts.clearMutedMembers.run(groupJid).changes;
+}
+
+export function isMemberMuted(groupJid, userIds) {
+  if (!groupJid || !userIds) return false;
+  const list = Array.isArray(userIds) ? userIds : [userIds];
+  for (const id of list) {
+    if (id && stmts.isMutedMember.get(groupJid, id)) return true;
+  }
+  return false;
+}
+
+export function getMutedMembers(groupJid) {
+  return groupJid ? stmts.getMutedMembers.all(groupJid) : [];
 }
 
 export function backupDatabase() {

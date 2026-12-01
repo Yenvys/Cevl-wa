@@ -1,4 +1,11 @@
 import { config } from "../../src/config.js";
+import {
+  clearGroupMutedMembers,
+  getLidMapping,
+  getMutedMembers,
+  muteGroupMember,
+  unmuteGroupMember,
+} from "../../src/database.js";
 import { res } from "../../src/response.js";
 import { normJid, resolveTargets } from "../../src/utils.js";
 
@@ -224,4 +231,188 @@ const groupSettingPlugin = {
   },
 };
 
-export default [openPlugin, closePlugin, kickPlugin, addPlugin, delPlugin, groupSettingPlugin];
+async function resolveMemberEntries(sock, groupJid, rawTargets) {
+  const meta = await sock.groupMetadata(groupJid).catch(() => null);
+  const participants = meta?.participants || [];
+  const entries = [];
+  const seen = new Set();
+
+  for (const raw of rawTargets) {
+    const tNorm = normJid(raw);
+    if (!tNorm) continue;
+
+    const participant = participants.find(
+      (p) => normJid(p.id) === tNorm || normJid(p.lid) === tNorm || normJid(p.phoneNumber) === tNorm
+    );
+
+    const mappedFromLid = raw.endsWith("@lid") ? getLidMapping(raw) : participant?.id?.endsWith("@lid") ? getLidMapping(participant.id) : null;
+    const canonicalPhone =
+      (participant?.phoneNumber && normJid(participant.phoneNumber)) ||
+      (participant?.id?.endsWith("@s.whatsapp.net") && normJid(participant.id)) ||
+      (mappedFromLid && normJid(mappedFromLid)) ||
+      tNorm;
+
+    if (!canonicalPhone || seen.has(canonicalPhone)) continue;
+    seen.add(canonicalPhone);
+
+    const mentionJid =
+      (participant?.phoneNumber?.includes("@") && participant.phoneNumber) ||
+      (participant?.id?.endsWith("@s.whatsapp.net") && participant.id) ||
+      mappedFromLid ||
+      (raw.includes("@") ? raw : `${canonicalPhone}@s.whatsapp.net`);
+
+    const allKnownIds = [
+      ...new Set([canonicalPhone, tNorm, normJid(participant?.id), normJid(participant?.lid), normJid(participant?.phoneNumber)].filter(Boolean)),
+    ];
+
+    entries.push({
+      canonicalId: canonicalPhone,
+      mentionJid,
+      allKnownIds,
+      isGroupAdmin: participant?.admin === "admin" || participant?.admin === "superadmin",
+    });
+  }
+
+  return { entries, participants };
+}
+
+async function replyMutedList(m) {
+  const list = getMutedMembers(m.from);
+  if (!list.length) return m.reply(res.empty("Tidak ada member yang sedang di-mute di grup ini."));
+
+  const mentions = list.map((row) => (row.user_id.includes("@") ? row.user_id : `${row.user_id}@s.whatsapp.net`));
+  const lines = list.map((row, idx) => `${idx + 1}. @${row.user_id}`).join("\n");
+  return m.reply(`🔇 *DAFTAR MEMBER DI-MUTE*\n\n${lines}\n\n_Total: ${list.length} member_`, { mentions });
+}
+
+const mutePlugin = {
+  cmd: ["mute", "bisukan"],
+  category: "group",
+  desc: "Mute member grup (tidak bisa memakai bot & pesan dihapus otomatis)",
+  exec: async (m, { sock, args, command }) => {
+    if (!m.isGroup) return m.reply(res.group);
+    if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);
+
+    if ((args[0] || "").toLowerCase() === "list") return replyMutedList(m);
+    if (!m.isBotAdmin) return m.reply(res.botAdmin);
+
+    const rawTargets = resolveTargets(m, m.query);
+    if (!rawTargets.length) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          `${command} <@tag/reply/nomor>`,
+          ["@user", "list"],
+          "Member yang di-mute tidak dapat menggunakan bot dan setiap pesan yang dikirim akan dihapus otomatis.",
+          "Mute Member Grup"
+        )
+      );
+    }
+
+    const botNum = normJid(sock.user?.id);
+    const botLid = normJid(sock.user?.lid);
+    const { entries } = await resolveMemberEntries(sock, m.from, rawTargets);
+
+    const mutedNow = [];
+    const skipped = [];
+
+    for (const entry of entries) {
+      const isBot = entry.allKnownIds.some((id) => id === botNum || id === botLid);
+      const isOwnerTarget = entry.allKnownIds.some((id) => isOwnerJid(id));
+      if (isBot || isOwnerTarget) {
+        skipped.push(`@${entry.canonicalId} (bot/owner)`);
+        continue;
+      }
+      if (entry.isGroupAdmin && !m.isOwner) {
+        skipped.push(`@${entry.canonicalId} (admin grup)`);
+        continue;
+      }
+
+      muteGroupMember(m.from, entry.canonicalId, normJid(m.sender));
+      mutedNow.push(entry);
+    }
+
+    if (!mutedNow.length) {
+      return m.reply(res.warn(`Tidak ada target yang bisa di-mute.\n> Dilewati: ${skipped.join(", ") || "-"}`), {
+        mentions: entries.map((e) => e.mentionJid),
+      });
+    }
+
+    await m.react("🔇");
+    const tags = mutedNow.map((e) => `@${e.canonicalId}`).join(", ");
+    const skipNote = skipped.length ? `\n> Dilewati: ${skipped.join(", ")}` : "";
+    return m.reply(
+      res.success(`${tags} telah di-mute di grup ini.\n> Akses bot diblokir dan pesan baru akan dihapus otomatis.${skipNote}`),
+      { mentions: mutedNow.map((e) => e.mentionJid) }
+    );
+  },
+};
+
+const unmutePlugin = {
+  cmd: ["unmute", "unbisukan"],
+  category: "group",
+  desc: "Membatalkan mute member grup agar dapat mengirim pesan dan memakai bot kembali",
+  exec: async (m, { sock, args, command }) => {
+    if (!m.isGroup) return m.reply(res.group);
+    if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);
+
+    if ((args[0] || "").toLowerCase() === "all") {
+      const count = clearGroupMutedMembers(m.from);
+      if (!count) return m.reply(res.empty("Tidak ada member yang sedang di-mute di grup ini."));
+      await m.react("🔊");
+      return m.reply(res.success(`Berhasil meng-unmute seluruh member (*${count}* orang) di grup ini.`));
+    }
+
+    const rawTargets = resolveTargets(m, m.query);
+    if (!rawTargets.length) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          `${command} <@tag/reply/nomor/all>`,
+          ["@user", "all"],
+          "Tag, reply pesan, atau tulis nomor member yang ingin di-unmute (atau `all` untuk semua).",
+          "Unmute Member Grup"
+        )
+      );
+    }
+
+    const { entries } = await resolveMemberEntries(sock, m.from, rawTargets);
+    const unmuted = [];
+    const notMuted = [];
+
+    for (const entry of entries) {
+      let removed = false;
+      for (const id of entry.allKnownIds) {
+        if (unmuteGroupMember(m.from, id)) removed = true;
+      }
+      if (removed) unmuted.push(entry);
+      else notMuted.push(entry);
+    }
+
+    if (!unmuted.length) {
+      const tags = notMuted.map((e) => `@${e.canonicalId}`).join(", ");
+      return m.reply(res.warn(`${tags} tidak sedang dalam status mute.`), {
+        mentions: notMuted.map((e) => e.mentionJid),
+      });
+    }
+
+    await m.react("🔊");
+    const tags = unmuted.map((e) => `@${e.canonicalId}`).join(", ");
+    return m.reply(res.success(`${tags} telah di-unmute dan dapat mengirim pesan serta memakai bot kembali.`), {
+      mentions: unmuted.map((e) => e.mentionJid),
+    });
+  },
+};
+
+const mutelistPlugin = {
+  cmd: ["mutelist", "listmute"],
+  category: "group",
+  desc: "Lihat daftar member yang sedang di-mute di grup",
+  exec: async (m) => {
+    if (!m.isGroup) return m.reply(res.group);
+    if (!m.isOwner && !m.isAdmin) return m.reply(res.admin);
+    return replyMutedList(m);
+  },
+};
+
+export default [openPlugin, closePlugin, kickPlugin, addPlugin, delPlugin, groupSettingPlugin, mutePlugin, unmutePlugin, mutelistPlugin];
