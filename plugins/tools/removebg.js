@@ -5,8 +5,8 @@ import { removeBackground } from "../../src/scrape/backgroundremover.js";
 export default {
   cmd: ["removebg", "nobg", "hapusbg"],
   category: "tools",
-  desc: "Menghapus background (latar belakang) foto secara otomatis (u2net / backgroundremover)",
-  exec: async (m, { sock, command }) => {
+  desc: "Menghapus background (latar belakang) foto secara otomatis (nadermx/backgroundremover)",
+  exec: async (m, { sock, args, command }) => {
     const q = m.quoted || m;
     const mime = (q.msg || q).mimetype || q.mimetype || "";
 
@@ -16,19 +16,21 @@ export default {
           m.prefix,
           command,
           "",
-          "Kirim atau balas (reply) foto yang ingin dihapus latar belakangnya.",
-          "Hapus Background Foto Otomatis (nadermx/backgroundremover)"
+          "Kirim atau balas (reply) foto yang ingin dihapus latar belakangnya.\nOpsional: tambahkan flag `doc` untuk hasil PNG transparan penuh.",
+          "Hapus Background Foto Otomatis"
         )
       );
     }
 
-    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+    const argStr = args.join(" ").toLowerCase();
+    const asDoc = /\bdoc\b|-doc|document|png/i.test(argStr);
+    const model = /human|person|orang/.test(argStr)
+      ? "u2net_human_seg"
+      : /fast|cepat|u2netp/.test(argStr)
+        ? "u2netp"
+        : "u2net";
 
-    const sentLoading = await sock.sendMessage(
-      m.from,
-      { text: "_Sedang menghapus latar belakang gambar..._" },
-      { quoted: m }
-    );
+    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 
     try {
       const buffer =
@@ -40,30 +42,41 @@ export default {
 
       if (!buffer?.length) throw new Error("Gagal mengunduh gambar.");
 
-      const result = await removeBackground(buffer, mime);
+      const result = await removeBackground(buffer, mime, model);
 
-      await sock.sendMessage(
-        m.from,
-        {
-          image: result.buffer,
-          caption:
-            `*BACKGROUND REMOVER*\n\n` +
-            `> *Engine:* ${result.engine}\n\n` +
-            `_Latar belakang foto berhasil dihapus._`,
-          mimetype: "image/png",
-        },
-        { quoted: m }
-      );
+      const caption =
+        `*BACKGROUND REMOVER*\n\n` +
+        `> *Engine:* ${result.engine}\n\n` +
+        `_Latar belakang foto berhasil dihapus._`;
+
+      if (asDoc) {
+        await sock.sendMessage(
+          m.from,
+          {
+            document: result.buffer,
+            mimetype: "image/png",
+            fileName: `nobg_${Date.now()}.png`,
+            caption,
+          },
+          { quoted: m }
+        );
+      } else {
+        await sock.sendMessage(
+          m.from,
+          {
+            image: result.buffer,
+            caption,
+            mimetype: "image/png",
+          },
+          { quoted: m }
+        );
+      }
 
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-      return await sock.sendMessage(m.from, { delete: sentLoading.key }).catch(() => {});
     } catch (e) {
       console.error("[REMOVE BG ERROR]", e.message);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } });
-      return sock.sendMessage(m.from, {
-        text: res.error(`Gagal menghapus background: ${e.message || e}`),
-        edit: sentLoading.key,
-      });
+      return m.reply(res.error(`Gagal menghapus background: ${e.message || e}`));
     }
   },
 };
