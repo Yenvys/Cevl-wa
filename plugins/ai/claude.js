@@ -75,7 +75,9 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
       if (quotedText) {
         promptInput = `[Konteks pesan yang dibalas: "${quotedText.slice(0, 3000)}"]\n\nJelaskan atau tanggapi pesan ini.`;
       } else {
+        await ensureConfigReady({ requireChatId: true }).catch(() => {});
         await ensureActiveMetaLoaded();
+        const latestCfg = loadClaudeConfig();
         return m.reply(
           res.format(
             m.prefix,
@@ -85,10 +87,10 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
               "sonnet high review kode ini",
               "reset (mulai obrolan baru)",
             ],
-            `Obrolan aktif: *${formatStatusLine()}*\n` +
-              `Default: *${cleanModelDisplayId(cfg.defaultModel)}* (${cfg.defaultEffort}) | Thinking: *${cfg.enableThinking ? "ON" : "OFF"}*\n` +
-              `Manajemen: \`.listmodelclaude\`, \`.listobclaude\`, \`.genobclaude\`, \`.renobclaude\`, \`.pinobclaude\`, \`.delobclaude\`\n` +
-              `Setup Owner: \`.${command} setcookie\`, \`setorg\`, \`setchat\`, \`setmodel\`, \`seteffort\`, \`setthinking\``,
+            `• Obrolan aktif: *${formatStatusLine()}*\n` +
+              `• Default: *${cleanModelDisplayId(latestCfg.defaultModel)}* (${latestCfg.defaultEffort}) | Thinking: *${latestCfg.enableThinking ? "ON" : "OFF"}*\n` +
+              `• Manajemen: \`.listmodelclaude\`, \`.listobclaude\`, \`.genobclaude\`, \`.renobclaude\`, \`.pinobclaude\`, \`.delobclaude\`\n` +
+              `• Setup Owner: \`.${command} setcookie\`, \`setorg\`, \`setchat\`, \`setmodel\`, \`seteffort\`, \`setthinking\``,
             "Claude AI Assistant (Support teks, gambar, dokumen & ZIP)"
           )
         );

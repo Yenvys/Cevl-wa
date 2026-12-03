@@ -95,8 +95,8 @@ export default {
         m.prefix,
         `${command} <on/off>`,
         ["on", "off"],
-        `Status di chat ini: *${cfg.autodl ? "AKTIF" : "NONAKTIF"}*\n` +
-          "Platform didukung: TikTok, Instagram, Threads, Facebook, Twitter/X, YouTube Shorts.",
+        `• Status chat ini: *${cfg.autodl ? "AKTIF" : "NONAKTIF"}*\n` +
+          `• Platform: TikTok, Instagram, Threads, Facebook, Twitter/X, YouTube Shorts`,
         "Auto-Downloader Media Sosmed"
       )
     );
