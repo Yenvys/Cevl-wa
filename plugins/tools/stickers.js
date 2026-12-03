@@ -5,8 +5,6 @@ import { tmpdir } from "node:os";
 import axios from "axios";
 import sharp from "sharp";
 import { downloadMediaMessage } from "baileys";
-import { bratGen } from "brat-canvas";
-import { bratVid } from "brat-canvas/video";
 import db from "../../src/database.js";
 import { convertToStickerWebp, cleanup } from "../../src/helper.js";
 import { res } from "../../src/response.js";
@@ -53,6 +51,7 @@ const brat = {
 
     try {
       if (isVideo) {
+        const { bratVid } = await import("brat-canvas/video");
         const tempMp4 = path.join(tmpdir(), `brat_raw_${id}.mp4`);
         const buffer = await bratVid(query, {
           outputFormat: "mp4",
@@ -66,6 +65,7 @@ const brat = {
         await sock.sendMessage(m.from, { sticker: fs.readFileSync(stickerPath) }, { quoted: m });
         cleanup(tempMp4, stickerPath);
       } else {
+        const { bratGen } = await import("brat-canvas");
         const tempPng = path.join(tmpdir(), `brat_raw_${id}.png`);
         const buffer = await bratGen(query, { BLUR: 0 });
 

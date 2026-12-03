@@ -3,6 +3,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { suppressNoisyLogs } from "../src/utils.js";
+
+suppressNoisyLogs();
 
 function walkJs(dir) {
   const out = [];

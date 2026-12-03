@@ -3,7 +3,6 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { tmpdir } from "node:os";
 import fetch from "node-fetch";
-import { bratGen } from "brat-canvas";
 import { GoogleGenAI } from "@google/genai";
 import { simsimiChat } from "../../src/scrape/simsimi.js";
 import { convertToOpus, convertToStickerWebp, cleanup } from "../../src/helper.js";
@@ -97,6 +96,7 @@ async function createBratStickerBuffer(text) {
   const tempPng = path.join(tmpdir(), `simi_brat_${id}.png`);
   let stickerPath = null;
   try {
+    const { bratGen } = await import("brat-canvas");
     const buffer = await bratGen(clean, { BLUR: 0 });
     fs.writeFileSync(tempPng, buffer);
     stickerPath = await convertToStickerWebp(tempPng, false);

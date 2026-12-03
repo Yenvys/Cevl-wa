@@ -25,9 +25,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        env:
-          PUPPETEER_SKIP_DOWNLOAD: "true"
-        run: npm install --no-audit --no-fund
+        run: npm install --omit=dev --no-audit --no-fund
 
       - name: Run syntax and plugin checks
         run: npm run check

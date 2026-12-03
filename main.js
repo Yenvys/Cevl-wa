@@ -11,6 +11,9 @@ import { Logger } from "./src/logger.js";
 import { store, ensureAudioStickerPatched } from "./src/helper.js";
 import { listenAlertSchedule } from "./plugins/class/alert.js";
 import { backupDatabase } from "./src/database.js";
+import { suppressNoisyLogs } from "./src/utils.js";
+
+suppressNoisyLogs();
 
 const customTemp = path.join(process.cwd(), "data", "tmp");
 if (!fs.existsSync(customTemp)) {
@@ -40,7 +43,6 @@ process.env.TMP = customTemp;
 const envValidation = [
   { key: "GEMINI_API_KEY", required: true, label: "Google Gemini API" },
   { key: "SERPAPI_KEY", required: false, label: "SerpAPI" },
-  { key: "WOLFRAM_APPID", required: false, label: "Wolfram Alpha" },
   { key: "PINTEREST_AUTH_COOKIE", required: false, label: "Pinterest" },
 ];
 

@@ -99,3 +99,20 @@ export function isCommandMessage(handler, body = "") {
   const cmdName = body.trim().split(/ +/)[0]?.toLowerCase() || "";
   return Boolean(handler.aliases?.has(cmdName));
 }
+
+let dependencyLogsFiltered = false;
+
+export function suppressNoisyLogs() {
+  if (dependencyLogsFiltered) return;
+  dependencyLogsFiltered = true;
+  const origLog = console.log;
+  console.log = (...args) => {
+    if (
+      typeof args[0] === "string" &&
+      (args[0].startsWith("[LOG] Emoji versions:") || args[0].startsWith("[LOG] EmojiDB loaded"))
+    ) {
+      return;
+    }
+    return origLog.apply(console, args);
+  };
+}

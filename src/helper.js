@@ -379,7 +379,7 @@ export const store = {
   messages: new Map(),
   rawMessages: new Map(),
   isDirty: false,
-  limit: 2000,
+  limit: 800,
 
   bind(ev, sock = null) {
     ev.on("messages.upsert", ({ messages, type }) => {
