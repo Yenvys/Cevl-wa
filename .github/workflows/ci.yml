@@ -1,0 +1,72 @@
+name: CI / CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        run: npm install --no-audit --no-fund
+
+      - name: Run syntax and plugin checks
+        run: npm run check
+
+  deploy:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Trigger Panel Restart (CD)
+        env:
+          PANEL_API_KEY: ${{ secrets.PANEL_API_KEY }}
+          PANEL_URL: ${{ vars.PANEL_URL || 'https://athars.eu' }}
+          PANEL_SERVER_ID: ${{ vars.PANEL_SERVER_ID || '7ebac40b' }}
+          PANEL_POWER_PATH: ${{ vars.PANEL_POWER_PATH }}
+        run: |
+          if [ -z "$PANEL_API_KEY" ]; then
+            echo "PANEL_API_KEY belum diisi di GitHub Secrets — deploy otomatis dilewati."
+            exit 0
+          fi
+
+          PATH_SUFFIX="${PANEL_POWER_PATH:-/api/client/servers/${PANEL_SERVER_ID}/power}"
+          ENDPOINT="${PANEL_URL%/}${PATH_SUFFIX}"
+          echo "Mengirim sinyal restart ke $ENDPOINT ..."
+
+          HTTP_CODE=$(curl -sS -o /tmp/panel_resp.txt -w "%{http_code}" \
+            -X POST "$ENDPOINT" \
+            -H "Authorization: Bearer ${PANEL_API_KEY}" \
+            -H "Accept: application/json" \
+            -H "Content-Type: application/json" \
+            -d '{"signal":"restart"}')
+
+          echo "HTTP Status: $HTTP_CODE"
+          cat /tmp/panel_resp.txt || true
+          echo ""
+
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "Gagal restart server panel (HTTP $HTTP_CODE)."
+            exit 1
+          fi

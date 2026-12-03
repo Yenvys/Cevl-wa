@@ -55,6 +55,11 @@ const restartPlugin = {
       } else {
         updateLog = output.slice(0, 300);
         isUpdated = true;
+        if (output.includes("package.json")) {
+          await execPromise("npm install --no-audit --no-fund", {
+            env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: "true" },
+          }).catch(() => {});
+        }
       }
     } catch (err) {
       console.warn("[RESTART UPDATE WARN]", err.message);
