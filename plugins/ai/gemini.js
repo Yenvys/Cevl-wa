@@ -6,10 +6,11 @@ import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 import { formatToWhatsApp, normJid, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
-const PRIMARY_MODEL = config.geminiModel || "gemini-2.0-flash";
-const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean))];
+const PRIMARY_MODEL = config.geminiModel || "gemini-2.5-flash";
+const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-2.5-flash", "gemini-2.5-flash-lite"].filter(Boolean))];
 const HISTORY_DIR = "./data/history";
 const MAX_HISTORY = 18;
+const sentBotMsgIds = new Set();
 
 let cachedAiClient = null;
 let cachedApiKey = "";
@@ -58,6 +59,7 @@ async function generateWithFallback(ai, contents) {
         config: {
           systemInstruction: WHATSAPP_CHAT_PERSONA,
           temperature: 0.85,
+          thinkingConfig: { thinkingBudget: 0 },
         },
       });
     } catch (err) {
@@ -69,12 +71,13 @@ async function generateWithFallback(ai, contents) {
 }
 
 async function runGemini(m, sock, command = "gemini") {
+  let waitMsg = null;
   try {
     const q = m.quoted || m;
     const msgData = q.msg || q;
     const mime = msgData.mimetype || q.mimetype || msgData.mediaType || "";
     const isMedia = /image|video|audio|application|webp|pdf|document/i.test(mime);
-    const quotedText = m.quoted ? getQuotedText(m.quoted) : "";
+    const quotedText = m.quoted && !sentBotMsgIds.has(m.quoted?.id) ? getQuotedText(m.quoted) : "";
     const query = (m.query || "").trim();
     const id = m.isGroup ? m.from : m.sender;
 
@@ -125,6 +128,7 @@ async function runGemini(m, sock, command = "gemini") {
     }
 
     await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+    waitMsg = await m.reply("_Gemini sedang berpikir..._");
 
     const ai = getAiClient();
     const history = await loadHistory(id);
@@ -134,8 +138,12 @@ async function runGemini(m, sock, command = "gemini") {
     const rawText = response?.text?.trim();
     const resultText = rawText ? formatToWhatsApp(rawText) : "Hmm, lagi bingung nih nggak keluar jawabannya. Coba tanya lagi ya.";
 
-    await sock.sendMessage(m.from, { react: { text: "", key: m.key } });
-    await m.reply(resultText);
+    await sock.sendMessage(m.from, { text: resultText, edit: waitMsg.key });
+    if (waitMsg?.key?.id) {
+      if (sentBotMsgIds.size >= 500) sentBotMsgIds.clear();
+      sentBotMsgIds.add(waitMsg.key.id);
+    }
+    await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
 
     if (rawText) {
       const historyText = finalQuery || "[User mengirim media]";
@@ -148,14 +156,19 @@ async function runGemini(m, sock, command = "gemini") {
   } catch (e) {
     console.error("[GEMINI_ERR]", e);
     await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
-    await m.reply(res.error(`Gemini gagal merespons: ${e.message || e}`));
+    const errText = res.error(`Gemini gagal merespons: ${e.message || e}`);
+    if (waitMsg?.key) {
+      await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => {});
+    } else {
+      await m.reply(errText);
+    }
   }
 }
 
 export default {
   cmd: ["gemini", "g", "gm"],
   category: "ai",
-  desc: "Chat AI Gemini santai gaya WhatsApp (Support teks & media)",
+  desc: "Chat AI Gemini cepat & santai gaya WhatsApp (Support teks & media)",
   exec: async (m, { sock, command }) => runGemini(m, sock, command),
 
   after: async (m, { sock, handler }) => {
@@ -170,12 +183,15 @@ export default {
     if (!isFromBot) return;
 
     const id = m.isGroup ? m.from : m.sender;
-    const history = await loadHistory(id);
-    const isFromGemini = history.some((h) => {
-      if (h.role !== "model" || !h.parts?.[0]?.text) return false;
-      const text = h.parts[0].text;
-      return m.quoted.text.startsWith(text) || text.startsWith(m.quoted.text.slice(0, 100));
-    });
+    let isFromGemini = Boolean(m.quoted?.id && sentBotMsgIds.has(m.quoted.id));
+    if (!isFromGemini) {
+      const history = await loadHistory(id);
+      isFromGemini = history.some((h) => {
+        if (h.role !== "model" || !h.parts?.[0]?.text) return false;
+        const text = h.parts[0].text;
+        return m.quoted.text.startsWith(text) || text.startsWith(m.quoted.text.slice(0, 100));
+      });
+    }
     if (!isFromGemini) return;
 
     const usedPrefix = handler.prefix.find((p) => p !== "" && m.body?.startsWith(p));

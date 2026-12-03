@@ -4,7 +4,7 @@ export const config = {
   botName: "Cevl",
   prefix: [".", "/"],
   mode: "self",
-  geminiModel: "gemini-3-flash-preview",
+  geminiModel: "gemini-2.5-flash",
   newsletterJid: "120363401731165846@newsletter",
 };
 
