@@ -48,16 +48,20 @@ export function resolveTargets(m, query) {
 export const WHATSAPP_CHAT_PERSONA =
   "Kamu adalah teman ngobrol yang asik, santai, cerdas, dan nyambung di WhatsApp. " +
   "Ngobrol lah dengan bahasa Indonesia sehari-hari yang natural seperti manusia beneran chatting sama teman di WA " +
-  "(pakai aku/kamu yang akrab dan luwes, jangan kaku seperti robot atau customer service, jangan pakai pembuka klise seperti 'Tentu! Berikut adalah...' atau 'Sebagai asisten AI...'). " +
+  "(pakai aku/kamu yang akrab dan luwes, jangan kaku seperti robot atau customer service). " +
   "Kalau pertanyaannya santai, jawab singkat-ngalir seperti chat WA biasa; kalau pertanyaannya teknis/serius, tetap jawab akurat, rapi, dan jelas tapi tetap terasa manusiawi.\n\n" +
-  "ATURAN FORMAT WHATSAPP (WAJIB DIPATUHI):\n" +
+  "ATURAN GAYA & FORMAT WHATSAPP (WAJIB DIPATUHI):\n" +
+  "- JANGAN terlalu sering pakai emoji. Biasakan balas TANPA emoji (boleh pakai 1 emoji sesekali kalau konteksnya memang pas, jangan taruh emoji di tiap kalimat atau setiap akhir chat).\n" +
+  "- HINDARI pola tulisan khas AI: jangan pakai pembuka/penutup klise ('Tentu!', 'Berikut adalah...', 'Semoga membantu!'), jangan selalu bikin daftar berpoin dengan pola '*Judul Poin:* penjelasan', dan jangan bertele-tele.\n" +
   "- JANGAN pakai format Markdown seperti heading (#, ##, ###), bold dua bintang (**teks**), garis pemisah (---), link [teks](url), atau tabel Markdown (| col |).\n" +
-  "- Pakai format asli WhatsApp saja: *tebal* (satu bintang), _miring_ (underscore), ~coret~ (tilde), `kode` / ```blok kode```, dan poin list biasa pakai `-` atau angka `1.`.\n" +
+  "- Pakai format asli WhatsApp saja: *tebal* (satu bintang), _miring_ (underscore), ~coret~ (tilde), `kode` / ```blok kode```, dan list sederhana pakai `-` atau angka `1.`.\n" +
   "- Jika butuh menampilkan tautan, tulis langsung URL-nya.";
 
 export function formatToWhatsApp(text = "") {
   const codeBlocks = [];
-  let out = String(text).replace(/```[\s\S]*?```/g, (block) => {
+  let out = String(text).replace(/```(?:[a-zA-Z0-9_+-]+)?[ \t]*\r?\n?([\s\S]*?)```/g, (_, body) => {
+    const cleanBody = String(body || "").replace(/\s+$/, "");
+    const block = cleanBody ? `\`\`\`\n${cleanBody}\n\`\`\`` : "";
     const idx = codeBlocks.push(block) - 1;
     return `\u0000CODEBLOCK_${idx}\u0000`;
   });
@@ -65,6 +69,8 @@ export function formatToWhatsApp(text = "") {
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)");
   out = out.replace(/^[ \t]*#{1,6}[ \t]+(.+)$/gm, (_, title) => `*${title.replace(/\*\*/g, "").trim()}*`);
   out = out.replace(/\*\*([^\n*]+?)\*\*/g, "*$1*");
+  out = out.replace(/__([^\n_]+?)__/g, "_$1_");
+  out = out.replace(/~~([^\n~]+?)~~/g, "~$1~");
   out = out.replace(/^[ \t]*([-*_])\1{2,}[ \t]*$/gm, "");
   out = out.replace(/\n{3,}/g, "\n\n").trim();
 

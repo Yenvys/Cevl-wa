@@ -4,7 +4,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import mime from "mime-types";
-import { formatToWhatsApp } from "../utils.js";
+import { formatToWhatsApp, WHATSAPP_CHAT_PERSONA } from "../utils.js";
+import { res } from "../response.js";
 
 const HOST = "https://claude.ai";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
@@ -35,6 +36,7 @@ const DEFAULT_CONFIG = {
   defaultModel: "claude-haiku-5-5",
   defaultEffort: "low",
   enableThinking: false,
+  personaConvs: [],
 };
 
 const httpsAgent = new https.Agent({ keepAlive: true });
@@ -105,6 +107,7 @@ export function loadClaudeConfig() {
     defaultModel: disk.defaultModel || DEFAULT_CONFIG.defaultModel,
     defaultEffort: VALID_EFFORTS.includes(disk.defaultEffort) ? disk.defaultEffort : DEFAULT_CONFIG.defaultEffort,
     enableThinking: typeof disk.enableThinking === "boolean" ? disk.enableThinking : DEFAULT_CONFIG.enableThinking,
+    personaConvs: Array.isArray(disk.personaConvs) ? disk.personaConvs : [],
   };
 
   cookieJar = filterCookies(merged.cookie, merged.orgId);
@@ -387,14 +390,12 @@ function syncActiveMeta(conv) {
 export function formatStatusLine() {
   const activeChatId = loadClaudeConfig().chatId;
   if (!activeChatId || !UUID_RE.test(activeChatId)) {
-    return "Belum dipilih ❌";
+    return "Belum dipilih";
   }
   const shortId = activeChatId.slice(-4);
   const title = activeMeta.name || "Obrolan Claude";
-  const badges = [];
-  if (activeMeta.is_starred) badges.push("📌");
-  badges.push("📍");
-  return `${title} (${shortId}) ${badges.join(" ")}`.trim();
+  const pinMark = activeMeta.is_starred ? " (Pinned)" : "";
+  return `${title} (${shortId})${pinMark}`;
 }
 
 export async function ensureActiveMetaLoaded() {
@@ -551,11 +552,18 @@ export async function sendClaudeCompletion(promptText, opts = {}) {
     await syncConversationMode(convId, detail, { model, effort, thinkingMode, enableThinking });
   }
 
+  const personaList = Array.isArray(cfg.personaConvs) ? cfg.personaConvs : [];
+  const personaKey = `${convId}:v2`;
+  const needsPersona = !opts.skipPersona && (isNewChat || !personaList.includes(personaKey));
+  const finalPrompt = needsPersona
+    ? `[Instruksi Gaya Bicara:\n${WHATSAPP_CHAT_PERSONA}]\n\nPesan user: ${promptText}`
+    : promptText;
+
   const humanUuid = crypto.randomUUID();
   const assistantUuid = crypto.randomUUID();
 
   const payload = {
-    prompt: promptText,
+    prompt: finalPrompt,
     ...(isNewChat ? {} : { parent_message_uuid: parentUuid }),
     timezone: "Asia/Jakarta",
     locale: "id-ID",
@@ -643,6 +651,11 @@ export async function sendClaudeCompletion(promptText, opts = {}) {
     }
   }
 
+  if (needsPersona) {
+    const nextList = [...new Set([...personaList, personaKey])].slice(-50);
+    saveClaudeConfig({ personaConvs: nextList });
+  }
+
   return {
     convId,
     title: generatedTitle || detailAfter?.name || "",
@@ -700,10 +713,10 @@ export function formatClaudeError(err) {
   const status = err?.response?.status;
   const msg = data?.error?.message || data?.message || err?.message || String(err);
   if (status === 429 || /rate_limit|too many requests/i.test(msg)) {
-    return "⏳ *Limit Claude Tercapai!* Akun sedang kena batas penggunaan sementara. Coba lagi beberapa saat nanti.";
+    return res.cooldown("Akun Claude lagi kena batas penggunaan sementara, coba lagi sebentar ya.");
   }
   if (status === 401 || status === 403 || /unauthorized|forbidden|cloudflare/i.test(msg)) {
-    return `🔑 *Akses Ditolak (${status || "Auth"})!*\nPerbarui cookie sesi lewat \`.claude setcookie <cookie>\`.\nDetail: ${msg}`;
+    return res.warn(`Akses Claude ditolak (${status || "Auth"}). Perbarui cookie sesi lewat *.claude setcookie <cookie>*.\nDetail: ${msg}`);
   }
-  return `⚠️ *Claude AI Error:*\n${typeof msg === "object" ? JSON.stringify(msg) : msg}`;
+  return res.error(typeof msg === "object" ? JSON.stringify(msg) : msg);
 }

@@ -57,58 +57,65 @@ async function resolveAttachment(m, sock) {
 async function runClaudeChat(m, sock, rawInput, command = "claude") {
   let waitMsg = null;
   try {
+    const cfg = loadClaudeConfig();
+    const hasCookie = Boolean(cfg.cookie && /sessionKey=/i.test(cfg.cookie));
+    if (!hasCookie) {
+      return m.reply(
+        res.warn(
+          `Cookie Claude belum diatur.\n\nOwner bisa atur lewat:\n• *${m.prefix}${command} setcookie <cookie>*`
+        )
+      );
+    }
+
     const attachment = await resolveAttachment(m, sock);
     const quotedText = m.quoted && !sentBotMsgIds.has(m.quoted?.id) ? getQuotedText(m) : "";
     let promptInput = String(rawInput || "").trim();
 
     if (!promptInput && !attachment) {
       if (quotedText) {
-        promptInput = quotedText;
+        promptInput = `[Konteks pesan yang dibalas: "${quotedText.slice(0, 3000)}"]\n\nJelaskan atau tanggapi pesan ini.`;
       } else {
-        const cfg = loadClaudeConfig();
         await ensureActiveMetaLoaded();
-        const hasCookie = Boolean(cfg.cookie && /sessionKey=/i.test(cfg.cookie));
         return m.reply(
-          `╭──〔 *CLAUDE AI* 〕\n` +
-            `│ *Cookie:* ${hasCookie ? "Aktif ✅" : "Belum diatur ❌"}\n` +
-            `│ *Obrolan:* ${formatStatusLine()}\n` +
-            `│ *Default:* ${cleanModelDisplayId(cfg.defaultModel)} | *Effort:* ${cfg.defaultEffort} | *Thinking:* ${cfg.enableThinking ? "On" : "Off"}\n` +
-            `╰────────────────────\n\n` +
-            `💬 *Chat & Upload Media/File/ZIP*\n` +
-            `• Chat: \`${m.prefix}${command} <prompt>\`\n` +
-            `• Custom model/effort: \`${m.prefix}${command} sonnet high <prompt>\`\n` +
-            `• Lampiran: kirim/reply 1 file + \`${m.prefix}${command} <prompt>\`\n\n` +
-            `🗂️ *Manajemen & Setup*\n` +
-            `• \`${m.prefix}listmodelclaude\` | \`${m.prefix}listobclaude\`\n` +
-            `• \`${m.prefix}genobclaude\` | \`${m.prefix}renobclaude <nama>\`\n` +
-            `• \`${m.prefix}pinobclaude\` | \`${m.prefix}unpinobclaude\` | \`${m.prefix}delobclaude <id>\`\n` +
-            `• Setup (Owner): \`${m.prefix}${command} setcookie\`, \`setorg\`, \`setchat\`, \`setmodel\`, \`seteffort\`, \`setthinking\`, \`reset\``
+          res.format(
+            m.prefix,
+            command,
+            [
+              "jelasin bedanya async sama sync dong",
+              "sonnet high review kode ini",
+              "reset (mulai obrolan baru)",
+            ],
+            `Obrolan aktif: *${formatStatusLine()}*\n` +
+              `Default: *${cleanModelDisplayId(cfg.defaultModel)}* (${cfg.defaultEffort}) | Thinking: *${cfg.enableThinking ? "ON" : "OFF"}*\n` +
+              `Manajemen: \`.listmodelclaude\`, \`.listobclaude\`, \`.genobclaude\`, \`.renobclaude\`, \`.pinobclaude\`, \`.delobclaude\`\n` +
+              `Setup Owner: \`.${command} setcookie\`, \`setorg\`, \`setchat\`, \`setmodel\`, \`seteffort\`, \`setthinking\``,
+            "Claude AI Assistant (Support teks, gambar, dokumen & ZIP)"
+          )
         );
       }
     } else if (promptInput && quotedText && !attachment) {
-      promptInput = `${promptInput}\n\n${quotedText}`;
+      promptInput = `[Konteks pesan yang dibalas: "${quotedText.slice(0, 3000)}"]\n\n${promptInput}`;
     }
 
     await ensureConfigReady({ requireChatId: true });
     const parsed = await extractModelAndEffort(promptInput);
     if (!parsed.prompt && !attachment) {
-      return m.reply(res.warn(`Masukkan prompt setelah nama model.\nContoh: \`${m.prefix}${command} ${promptInput} jelaskan ini\``));
+      return m.reply(res.warn(`Masukkan pertanyaan setelah nama model.\nContoh: *${m.prefix}${command} ${promptInput} jelasin ini dong*`));
     }
 
-    await m.react("🔍");
-    waitMsg = await m.reply("_Claude sedang berpikir..._");
+    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+    const modelTag = cleanModelDisplayId(parsed.model);
+    waitMsg = await m.reply(`_Claude (${modelTag}) sedang berpikir..._`);
 
-    const cfg = loadClaudeConfig();
+    const activeCfg = loadClaudeConfig();
     const uploadedUuids = [];
     if (attachment) {
-      await m.react("⬇️");
-      uploadedUuids.push(await uploadFileToClaude(cfg.chatId, attachment.buffer, attachment.fileName, attachment.mimeType));
+      uploadedUuids.push(await uploadFileToClaude(activeCfg.chatId, attachment.buffer, attachment.fileName, attachment.mimeType));
     }
 
-    await m.react("🔄");
-    const queryText = parsed.prompt || "Analisis lampiran ini secara detail.";
+    const queryText = parsed.prompt || "Lihat dan jelaskan isi lampiran ini dengan bahasa santai.";
     const result = await sendClaudeCompletion(queryText, {
-      convId: cfg.chatId,
+      convId: activeCfg.chatId,
       isNewChat: false,
       fileUuids: uploadedUuids,
       model: parsed.model,
@@ -119,7 +126,7 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
       const downloaded = [];
       for (const f of result.outputFiles) {
         try {
-          downloaded.push(await downloadOutputFile(f, cfg.chatId));
+          downloaded.push(await downloadOutputFile(f, activeCfg.chatId));
         } catch {}
       }
       if (downloaded.length > 0) {
@@ -138,20 +145,20 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
           if (i === 0) rememberClaudeMsg(sentDoc?.key?.id);
         }
         if (waitMsg?.key) {
-          await sock.sendMessage(m.from, { text: `_✅ ${downloaded.length} file dikirim._`, edit: waitMsg.key }).catch(() => {});
+          await sock.sendMessage(m.from, { text: `_${downloaded.length} berkas selesai dikirim._`, edit: waitMsg.key }).catch(() => {});
         }
-        return await m.react("✅");
+        return await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
       }
     }
 
-    if (!result.text) throw new Error("Tidak ada respon yang diterima dari Claude. Silakan coba lagi.");
+    if (!result.text) throw new Error("Tidak ada respon dari Claude. Coba kirim ulang ya.");
 
     await sock.sendMessage(m.from, { text: result.text, edit: waitMsg.key });
     rememberClaudeMsg(waitMsg?.key?.id);
-    await m.react("✅");
+    await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
   } catch (err) {
     console.error("[CLAUDE_ERR]", err?.response?.data || err?.message || err);
-    await m.react("❌").catch(() => {});
+    await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
     const errText = formatClaudeError(err);
     if (waitMsg?.key) {
       await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => {});
@@ -173,16 +180,23 @@ const claude = {
     if (sub === "setcookie") {
       if (!m.isOwner) return m.reply(res.owner);
       if (!restVal) {
-        return m.reply(res.format(m.prefix, `${command} setcookie <cookie>`, "sessionKey=sk-ant-sid01-...", "Tempel string cookie dari claude.ai."));
+        return m.reply(
+          res.format(
+            m.prefix,
+            `${command} setcookie <cookie>`,
+            "sessionKey=sk-ant-sid01-...",
+            "Tempel cookie sesi atau token sessionKey dari claude.ai."
+          )
+        );
       }
       const saved = saveClaudeConfig({ cookie: restVal });
-      let orgMsg = saved.orgId ? `\n> *ORG_ID:* \`${saved.orgId}\` _(otomatis)_` : "";
+      let orgMsg = saved.orgId ? `\n> *ORG_ID:* \`${saved.orgId}\`` : "";
       if (!saved.orgId) {
         const org = await discoverOrgId().catch(() => "");
-        if (org) orgMsg = `\n> *ORG_ID:* \`${org}\` _(otomatis)_`;
+        if (org) orgMsg = `\n> *ORG_ID:* \`${org}\``;
       }
       await m.react("✅");
-      return m.reply(res.success(`Cookie Claude berhasil disimpan ke \`data/claude_config.json\`.${orgMsg}`));
+      return m.reply(res.success(`Cookie Claude disimpan ke \`data/claude_config.json\`.${orgMsg}`));
     }
 
     if (sub === "setorg") {
@@ -197,11 +211,11 @@ const claude = {
     if (sub === "setchat" || sub === "use") {
       if (!m.isOwner) return m.reply(res.owner);
       const chatId = extractUuid(restVal);
-      if (!chatId) return m.reply(res.format(m.prefix, `${command} setchat <chat_id/link>`, "https://claude.ai/chat/xxxxxxxx-..."));
+      if (!chatId) return m.reply(res.format(m.prefix, `${command} setchat <chat_id/link>`, "https://claude.ai/chat/..."));
       saveClaudeConfig({ chatId });
       await ensureActiveMetaLoaded();
       await m.react("✅");
-      return m.reply(res.success(`Obrolan aktif Claude diganti ke:\n> ${formatStatusLine()}\n> \`${chatId}\``));
+      return m.reply(res.success(`Obrolan aktif diganti ke *${formatStatusLine()}*\n> ID: \`${chatId}\``));
     }
 
     if (sub === "setmodel") {
@@ -209,7 +223,7 @@ const claude = {
       if (!restVal) return m.reply(res.format(m.prefix, `${command} setmodel <model_id>`, "claude-haiku-5-5"));
       saveClaudeConfig({ defaultModel: restVal });
       await m.react("✅");
-      return m.reply(res.success(`Model default Claude diatur ke *${cleanModelDisplayId(restVal)}*.`));
+      return m.reply(res.success(`Model default Claude diubah ke *${cleanModelDisplayId(restVal)}*.`));
     }
 
     if (sub === "seteffort") {
@@ -220,7 +234,7 @@ const claude = {
       }
       saveClaudeConfig({ defaultEffort: eff });
       await m.react("✅");
-      return m.reply(res.success(`Effort default Claude diatur ke *${eff}*.`));
+      return m.reply(res.success(`Effort default Claude diubah ke *${eff}*.`));
     }
 
     if (sub === "setthinking") {
@@ -238,7 +252,7 @@ const claude = {
     if (sub === "reset" || sub === "new") {
       try {
         await ensureConfigReady({ requireChatId: false });
-        await m.react("🔄");
+        await m.react("⏳");
         const newId = crypto.randomUUID();
         const created = await sendClaudeCompletion(restVal || DEFAULT_NEW_CHAT_PROMPT, { convId: newId, isNewChat: true });
         saveClaudeConfig({ chatId: newId });
@@ -246,7 +260,7 @@ const claude = {
         await m.react("✅");
         return m.reply(
           res.success(
-            `Obrolan baru Claude dibuat & diaktifkan!\n` +
+            `Obrolan baru Claude dibuat dan langsung aktif.\n` +
               `> *Judul:* ${created.title || DEFAULT_NEW_CHAT_PROMPT}\n` +
               `> *ID:* \`${newId}\`` +
               (created.text ? `\n\n${created.text}` : "")
@@ -278,23 +292,22 @@ const listModelClaude = {
   desc: "Menampilkan daftar model live dari akun Claude AI",
   exec: async (m) => {
     try {
-      await m.react("🔄");
+      await m.react("⏳");
       const cfg = loadClaudeConfig();
       const models = await fetchModelsList(true);
       const rows = models
         .map((mdl, i) => {
-          const isDef = mdl.model === cfg.defaultModel ? " ⭐ *(Default)*" : "";
-          const status = mdl.inactive ? " _(Nonaktif)_" : "";
-          return `*${i + 1}. ${mdl.name}*${isDef}${status}\n*Model:* \`${mdl.cleanId}\`\n*Panggil:* \`${mdl.displayAlias}\``;
+          const tags = [mdl.model === cfg.defaultModel ? "Default" : "", mdl.inactive ? "Nonaktif" : ""].filter(Boolean).join(", ");
+          return `*${i + 1}. ${mdl.name}*${tags ? ` _(${tags})_` : ""}\n> Model: \`${mdl.cleanId}\` | Panggil: \`${mdl.displayAlias}\``;
         })
         .join("\n\n");
 
       await m.reply(
-        `🤖 *DAFTAR MODEL CLAUDE AI*\n` +
-          `*Default:* ${cleanModelDisplayId(cfg.defaultModel)} | *Effort:* ${cfg.defaultEffort} | *Thinking:* ${cfg.enableThinking ? "On" : "Off"}\n` +
-          `*Pilihan Effort:* \`low\`, \`medium\`, \`high\`, \`extra\`, \`max\`\n\n` +
+        `*DAFTAR MODEL CLAUDE*\n` +
+          `> Default: *${cleanModelDisplayId(cfg.defaultModel)}* (${cfg.defaultEffort}) | Thinking: *${cfg.enableThinking ? "ON" : "OFF"}*\n` +
+          `> Effort: \`low\`, \`medium\`, \`high\`, \`extra\`, \`max\`\n\n` +
           `${rows}\n\n` +
-          `💡 *Contoh:* \`${m.prefix}claude sonnet high jelaskan kode ini\``
+          `_Contoh: ${m.prefix}claude sonnet high jelasin kode ini_`
       );
       await m.react("✅");
     } catch (err) {
@@ -310,11 +323,11 @@ const listObClaude = {
   desc: "Menampilkan daftar riwayat obrolan di akun Claude AI",
   exec: async (m) => {
     try {
-      await m.react("🔄");
+      await m.react("⏳");
       const cfg = loadClaudeConfig();
       const list = await fetchConversations(30);
       if (!list.length) {
-        await m.reply("📭 Belum ada riwayat obrolan Claude.");
+        await m.reply(res.empty("Belum ada riwayat obrolan Claude."));
         return await m.react("✅");
       }
 
@@ -333,26 +346,27 @@ const listObClaude = {
 
       const formatCard = (c, numLabel) => {
         const isMain = c.uuid === activeId;
-        const icons = [c.is_starred ? "📌" : "", isMain ? "📍" : ""].filter(Boolean).join(" ");
+        const badge = [isMain ? "Aktif" : "", c.is_starred ? "Pinned" : ""].filter(Boolean).join(" • ");
         return (
-          `${numLabel}. 💬 *${c.name || "Tanpa Judul"}*${icons ? ` ${icons}` : ""}${isMain ? " _(Aktif)_" : ""}\n` +
-          `*ID:* \`${c.uuid}\`\n` +
-          `*Model:* ${cleanModelDisplayId(c.model || cfg.defaultModel)}\n` +
-          `*Update:* ${formatWib(c.updated_at)}\n` +
-          `https://claude.ai/chat/${c.uuid}`
+          `*${numLabel}. ${c.name || "Tanpa Judul"}*${badge ? ` _(${badge})_` : ""}\n` +
+          `> ID: \`${c.uuid}\`\n` +
+          `> Model: ${cleanModelDisplayId(c.model || cfg.defaultModel)} | ${formatWib(c.updated_at)}\n` +
+          `> https://claude.ai/chat/${c.uuid}`
         );
       };
 
       const sections = [];
       if (pinned.length) {
-        sections.push(`📌 *DISEMATKAN (${pinned.length})*\n\n${pinned.map((c, i) => formatCard(c, `${i + 1}s`)).join("\n\n")}`);
+        sections.push(`*OBROLAN DISEMATKAN (${pinned.length})*\n\n${pinned.map((c, i) => formatCard(c, `${i + 1}s`)).join("\n\n")}`);
       }
       if (unpinned.length) {
-        sections.push(`💬 *OBROLAN LAINNYA (${unpinned.length})*\n\n${unpinned.map((c, i) => formatCard(c, `${i + 1}`)).join("\n\n")}`);
+        sections.push(`*OBROLAN LAINNYA (${unpinned.length})*\n\n${unpinned.map((c, i) => formatCard(c, `${i + 1}`)).join("\n\n")}`);
       }
 
       await m.reply(
-        `📋 *DAFTAR OBROLAN CLAUDE AI*\n*Aktif:* ${formatStatusLine()}\n\n${sections.join("\n\n────────────────\n\n")}\n\n*Total:* ${list.length}`
+        `*DAFTAR OBROLAN CLAUDE*\n` +
+          `> Aktif: *${formatStatusLine()}* | Total: *${list.length}*\n\n` +
+          `${sections.join("\n\n")}`
       );
       await m.react("✅");
     } catch (err) {
@@ -369,7 +383,7 @@ const genObClaude = {
   exec: async (m, { query, text, args }) => {
     try {
       await ensureConfigReady({ requireChatId: false });
-      await m.react("🔄");
+      await m.react("⏳");
       let prompt = (query || text || args?.join(" ") || "").trim();
       const autoUse = /(?:^|\s)-use(?=\s|$)/i.test(prompt) || !loadClaudeConfig().chatId;
       prompt = prompt.replace(/(?:^|\s)-use(?=\s|$)/gi, " ").trim() || DEFAULT_NEW_CHAT_PROMPT;
@@ -379,11 +393,13 @@ const genObClaude = {
       if (autoUse) saveClaudeConfig({ chatId: newId });
 
       await m.reply(
-        `🆕 *Obrolan Baru Claude Dibuat!*\n\n` +
-          `*Judul:* ${created.title || prompt}\n` +
-          `*ID:* \`${newId}\`${autoUse ? " _(Aktif)_" : ""}\n` +
-          `https://claude.ai/chat/${newId}` +
-          (created.text ? `\n\n*Respon Awal:*\n${created.text}` : "")
+        res.success(
+          `Obrolan baru Claude dibuat${autoUse ? " & diset aktif" : ""}.\n` +
+            `> *Judul:* ${created.title || prompt}\n` +
+            `> *ID:* \`${newId}\`\n` +
+            `> https://claude.ai/chat/${newId}` +
+            (created.text ? `\n\n${created.text}` : "")
+        )
       );
       await m.react("✅");
     } catch (err) {
@@ -404,12 +420,17 @@ const renObClaude = {
       if (!prompt) {
         await ensureActiveMetaLoaded();
         return m.reply(
-          `*Status Obrolan:* ${formatStatusLine()}\n\n` +
-            res.format(m.prefix, command, ["<nama baru>", "<id/link> <nama baru>"], "Ganti nama obrolan Claude.")
+          res.format(
+            m.prefix,
+            command,
+            ["obrolan koding", "<id/link> obrolan baru"],
+            `Obrolan aktif: *${formatStatusLine()}*`,
+            "Ganti nama obrolan Claude"
+          )
         );
       }
 
-      await m.react("🔄");
+      await m.react("⏳");
       const first = prompt.split(/\s+/)[0];
       const parsedId = extractUuid(first);
       const targetId = parsedId || cfg.chatId;
@@ -418,7 +439,7 @@ const renObClaude = {
       if (!newName) throw new Error("Nama obrolan baru tidak boleh kosong.");
 
       await renameConversation(targetId, newName);
-      await m.reply(`✅ *Nama Obrolan Claude Diubah!*\n> *ID:* \`${targetId}\`\n> *Nama Baru:* ${newName}`);
+      await m.reply(res.success(`Nama obrolan \`${targetId}\` diubah ke *${newName}*.`));
       await m.react("✅");
     } catch (err) {
       await m.react("❌").catch(() => {});
@@ -439,9 +460,9 @@ const pinObClaude = {
       const targetId = rawTarget ? extractUuid(rawTarget) || rawTarget : loadClaudeConfig().chatId;
       if (!targetId) throw new Error("CHAT_ID belum diatur.");
 
-      await m.react("🔄");
+      await m.react("⏳");
       await pinConversation(targetId, !isUnpin);
-      await m.reply(isUnpin ? `✅ Sematan obrolan \`${targetId}\` dilepas.` : `📌 Obrolan \`${targetId}\` disematkan!`);
+      await m.reply(res.success(isUnpin ? `Sematan obrolan \`${targetId}\` dilepas.` : `Obrolan \`${targetId}\` disematkan.`));
       await m.react("✅");
     } catch (err) {
       await m.react("❌").catch(() => {});
@@ -460,10 +481,10 @@ const delObClaude = {
       if (!prompt) {
         return m.reply(res.format(m.prefix, `${command} <id / link obrolan>`, "https://claude.ai/chat/..."));
       }
-      await m.react("🔄");
+      await m.react("⏳");
       const targetId = extractUuid(prompt) || prompt;
       await deleteConversation(targetId);
-      await m.reply(`✅ Obrolan Claude \`${targetId}\` berhasil dihapus.`);
+      await m.reply(res.success(`Obrolan \`${targetId}\` berhasil dihapus.`));
       await m.react("✅");
     } catch (err) {
       await m.react("❌").catch(() => {});
