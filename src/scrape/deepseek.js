@@ -401,12 +401,15 @@ export function readToken() {
 
 export function saveToken(rawToken) {
   let clean = String(rawToken || "").trim().replace(/^Bearer\s+/i, "");
-  // Jika user langsung copy JSON {"value":"...","__version":"0"} dari LocalStorage
+  // Jika user langsung copy JSON {"value":"..."} atau JS preview {value: "..."} dari LocalStorage
   if (clean.startsWith("{")) {
     try {
       const parsed = JSON.parse(clean);
       if (parsed?.value) clean = String(parsed.value).trim();
-    } catch {}
+    } catch {
+      const match = clean.match(/(?:["']?value["']?)\s*:\s*["']([^"']+)["']/);
+      if (match?.[1]) clean = match[1].trim();
+    }
   }
   clean = clean.replace(/^["']|["']$/g, "");
   if (!clean) throw new Error("Token tidak boleh kosong.");

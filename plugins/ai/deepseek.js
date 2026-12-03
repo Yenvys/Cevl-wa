@@ -60,9 +60,9 @@ async function runDeepSeek(m, sock, rawInput, command = "deepseek") {
     return m.reply(
       res.warn(
         `Token DeepSeek belum diatur.\n\n` +
-          `Owner dapat mengaturnya lewat:\n` +
-          `• *${m.prefix}ds settoken <userToken>*\n` +
-          `atau mengisi \`DS_TOKEN\` di file \`.env\`.`
+        `Owner dapat mengaturnya lewat:\n` +
+        `• *${m.prefix}ds settoken <userToken>*\n` +
+        `atau mengisi \`DS_TOKEN\` di file \`.env\`.`
       )
     );
   }
@@ -184,7 +184,7 @@ async function runDeepSeek(m, sock, rawInput, command = "deepseek") {
       : err.message || "Gagal memproses permintaan DeepSeek.";
 
     if (waitMsg?.key) {
-      await sock.sendMessage(m.from, { text: res.error(msg), edit: waitMsg.key }).catch(() => {});
+      await sock.sendMessage(m.from, { text: res.error(msg), edit: waitMsg.key }).catch(() => { });
     } else {
       await m.reply(res.error(msg));
     }
@@ -192,7 +192,7 @@ async function runDeepSeek(m, sock, rawInput, command = "deepseek") {
 }
 
 export default {
-  cmd: ["deepseek", "ds", "dsr1", "deepseekr1"],
+  cmd: ["deepseek", "ds", "dsr1", "dipsik"],
   category: "ai",
   desc: "Chat dengan DeepSeek AI (Thinking, Web Search, Analisis Gambar & File)",
   exec: async (m, { sock, query, text, args, command }) => {
