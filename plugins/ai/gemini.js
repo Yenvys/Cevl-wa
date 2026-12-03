@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
-import { formatToWhatsApp, normJid, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
+import { formatToWhatsApp, normJid, trackBotAiMessage, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
 const PRIMARY_MODEL = config.geminiModel || "gemini-3.5-flash-lite";
 const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
@@ -141,6 +141,7 @@ async function runGemini(m, sock, command = "gemini") {
     if (waitMsg?.key?.id) {
       if (sentBotMsgIds.size >= 500) sentBotMsgIds.clear();
       sentBotMsgIds.add(waitMsg.key.id);
+      trackBotAiMessage(waitMsg.key.id);
     }
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
 

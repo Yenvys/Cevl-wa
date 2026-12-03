@@ -112,6 +112,39 @@ async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
   throw new Error("Gagal mengambil media YouTube dari server.");
 }
 
+export async function downloadAndSendYoutubeMp4(sock, m, videoUrl) {
+  await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+  try {
+    const fileData = await fetchDownloadUrl(videoUrl, "mp4");
+    if (fileData.cookies) {
+      const randomId = crypto.randomBytes(4).toString("hex");
+      const videoFile = path.join(tmpdir(), `yt_vid_${randomId}.mp4`);
+      await downloadToFile(fileData.fileUrl, videoFile, fileData.cookies);
+      try {
+        await sock.sendMessage(
+          m.from,
+          { video: fs.readFileSync(videoFile), caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
+          { quoted: m }
+        );
+      } finally {
+        if (fs.existsSync(videoFile)) fs.unlinkSync(videoFile);
+      }
+    } else {
+      await sock.sendMessage(
+        m.from,
+        { video: { url: fileData.fileUrl }, caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
+        { quoted: m }
+      );
+    }
+    await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+    return true;
+  } catch (err) {
+    console.error("[YT_AUTODL_ERR]", err);
+    await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
+    return false;
+  }
+}
+
 async function handleDownload(sock, m, videoUrl, targetType = "mp3", previewKey = null) {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
 

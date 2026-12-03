@@ -71,3 +71,25 @@ export function formatToWhatsApp(text = "") {
   out = out.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)] || "");
   return out;
 }
+
+const botAiMsgIds = new Set();
+
+export function trackBotAiMessage(id) {
+  if (!id) return;
+  if (botAiMsgIds.size >= 1000) botAiMsgIds.clear();
+  botAiMsgIds.add(id);
+}
+
+export function isBotAiMessage(id) {
+  return Boolean(id && botAiMsgIds.has(id));
+}
+
+export function isCommandMessage(handler, body = "") {
+  if (!body || !handler?.prefix) return false;
+  const sorted = [...handler.prefix].sort((a, b) => b.length - a.length);
+  const used = sorted.find((p) => body.startsWith(p));
+  if (used === undefined) return false;
+  if (used !== "") return true;
+  const cmdName = body.trim().split(/ +/)[0]?.toLowerCase() || "";
+  return Boolean(handler.aliases?.has(cmdName));
+}

@@ -49,10 +49,49 @@ db.exec(`
     muted_at INTEGER,
     PRIMARY KEY (group_jid, user_id)
   );
+  CREATE TABLE IF NOT EXISTS chat_features (
+    chat_jid TEXT PRIMARY KEY,
+    autosimi INTEGER DEFAULT 0,
+    autosimi_chance INTEGER DEFAULT 0,
+    autosimi_mode TEXT DEFAULT 'mix',
+    simi_level INTEGER DEFAULT 4,
+    simi_lang TEXT DEFAULT 'id',
+    autodl INTEGER DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS simi_teach (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_jid TEXT NOT NULL,
+    trigger_norm TEXT NOT NULL,
+    trigger_raw TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    created_by TEXT,
+    created_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_jid TEXT NOT NULL,
+    user_jid TEXT NOT NULL,
+    message TEXT NOT NULL,
+    due_at INTEGER NOT NULL,
+    repeat_ms INTEGER DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS notes (
+    scope_jid TEXT NOT NULL,
+    name TEXT NOT NULL,
+    content TEXT DEFAULT '',
+    media_path TEXT DEFAULT '',
+    media_mime TEXT DEFAULT '',
+    created_by TEXT,
+    updated_at INTEGER,
+    PRIMARY KEY (scope_jid, name)
+  );
   CREATE INDEX IF NOT EXISTS idx_whitelist ON group_settings(is_whitelist);
   CREATE INDEX IF NOT EXISTS idx_autoclose ON group_settings(auto_close);
   CREATE INDEX IF NOT EXISTS idx_contact_whitelist ON contacts(is_whitelist);
   CREATE INDEX IF NOT EXISTS idx_muted_group ON group_muted_members(group_jid);
+  CREATE INDEX IF NOT EXISTS idx_simi_teach_lookup ON simi_teach(chat_jid, trigger_norm);
+  CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(due_at);
 `);
 
 try {
@@ -94,7 +133,51 @@ const stmts = {
   getMutedMembers: db.prepare(
     "SELECT user_id, muted_by, muted_at FROM group_muted_members WHERE group_jid = ? ORDER BY muted_at DESC"
   ),
+  initChatFeature: db.prepare("INSERT OR IGNORE INTO chat_features (chat_jid) VALUES (?)"),
+  getChatFeature: db.prepare("SELECT * FROM chat_features WHERE chat_jid = ?"),
+  insertSimiTeach: db.prepare(
+    "INSERT INTO simi_teach (chat_jid, trigger_norm, trigger_raw, reply, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+  ),
+  getSimiTeachExact: db.prepare(
+    "SELECT id, trigger_raw, reply, chat_jid FROM simi_teach WHERE chat_jid IN (?, 'GLOBAL') AND trigger_norm = ?"
+  ),
+  getSimiTeachScope: db.prepare(
+    "SELECT id, trigger_norm, trigger_raw, reply, chat_jid, created_by FROM simi_teach WHERE chat_jid IN (?, 'GLOBAL') ORDER BY LENGTH(trigger_norm) DESC, id DESC"
+  ),
+  listSimiTeachChat: db.prepare(
+    "SELECT id, trigger_raw, reply, chat_jid, created_by FROM simi_teach WHERE chat_jid = ? ORDER BY id DESC"
+  ),
+  deleteSimiTeachById: db.prepare("DELETE FROM simi_teach WHERE id = ? AND chat_jid = ?"),
+  deleteSimiTeachByTrigger: db.prepare("DELETE FROM simi_teach WHERE trigger_norm = ? AND chat_jid = ?"),
+  insertReminder: db.prepare(
+    "INSERT INTO reminders (chat_jid, user_jid, message, due_at, repeat_ms, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+  ),
+  getDueReminders: db.prepare("SELECT * FROM reminders WHERE due_at <= ? ORDER BY due_at ASC"),
+  listRemindersChat: db.prepare("SELECT * FROM reminders WHERE chat_jid = ? ORDER BY due_at ASC"),
+  deleteReminder: db.prepare("DELETE FROM reminders WHERE id = ? AND chat_jid = ?"),
+  deleteReminderById: db.prepare("DELETE FROM reminders WHERE id = ?"),
+  clearRemindersChat: db.prepare("DELETE FROM reminders WHERE chat_jid = ?"),
+  rescheduleReminder: db.prepare("UPDATE reminders SET due_at = ? WHERE id = ?"),
+  saveNote: db.prepare(
+    "INSERT OR REPLACE INTO notes (scope_jid, name, content, media_path, media_mime, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ),
+  getNote: db.prepare("SELECT * FROM notes WHERE scope_jid = ? AND name = ?"),
+  listNotes: db.prepare("SELECT name, content, media_path, media_mime, updated_at FROM notes WHERE scope_jid = ? ORDER BY updated_at DESC"),
+  deleteNote: db.prepare("DELETE FROM notes WHERE scope_jid = ? AND name = ?"),
 };
+
+const updateChatFeatureStmts = {};
+const CHAT_FEATURE_FIELDS = {
+  autosimi: "autosimi",
+  autosimiChance: "autosimi_chance",
+  autosimiMode: "autosimi_mode",
+  simiLevel: "simi_level",
+  simiLang: "simi_lang",
+  autodl: "autodl",
+};
+for (const [key, col] of Object.entries(CHAT_FEATURE_FIELDS)) {
+  updateChatFeatureStmts[key] = db.prepare(`UPDATE chat_features SET ${col} = ? WHERE chat_jid = ?`);
+}
 
 const updateGroupFieldStmts = {};
 const GROUP_FIELDS = {
@@ -255,6 +338,136 @@ export function isMemberMuted(groupJid, userIds) {
 
 export function getMutedMembers(groupJid) {
   return groupJid ? stmts.getMutedMembers.all(groupJid) : [];
+}
+
+export function isMessageAllowedByMode(handler, m) {
+  if (!handler || !m) return false;
+  if (m.isOwner) return true;
+  if (handler.mode === "self") return false;
+  if (handler.mode === "group" && !m.isGroup) return false;
+  if (handler.mode === "private" && m.isGroup) return false;
+  if (handler.mode === "groupwl" && (!m.isGroup || !getGroupSettings(m.from)?.isWhitelist)) return false;
+  if (handler.mode === "userwl" && !isUserWhitelisted(m.sender)) return false;
+  return true;
+}
+
+export function getChatFeature(chatJid) {
+  if (!chatJid) return { autosimi: false, autosimiChance: 0, autosimiMode: "mix", simiLevel: 4, simiLang: "id", autodl: false };
+  let row = stmts.getChatFeature.get(chatJid);
+  if (!row) {
+    stmts.initChatFeature.run(chatJid);
+    row = stmts.getChatFeature.get(chatJid) || {};
+  }
+  return {
+    chatJid,
+    autosimi: row.autosimi === 1,
+    autosimiChance: Number(row.autosimi_chance) || 0,
+    autosimiMode: row.autosimi_mode || "mix",
+    simiLevel: Number(row.simi_level) || 4,
+    simiLang: row.simi_lang || "id",
+    autodl: row.autodl === 1,
+  };
+}
+
+export function updateChatFeature(chatJid, field, value) {
+  if (!chatJid || !updateChatFeatureStmts[field]) return;
+  stmts.initChatFeature.run(chatJid);
+  updateChatFeatureStmts[field].run(value, chatJid);
+}
+
+const normalizeTrigger = (text = "") =>
+  String(text)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+export function addSimiTeach(chatJid, triggerRaw, reply, createdBy = null) {
+  const norm = normalizeTrigger(triggerRaw);
+  if (!norm || !reply?.trim()) return null;
+  const info = stmts.insertSimiTeach.run(chatJid, norm, triggerRaw.trim(), reply.trim(), createdBy, Date.now());
+  return info.lastInsertRowid;
+}
+
+export function findSimiTeachReply(chatJid, inputText) {
+  const norm = normalizeTrigger(inputText);
+  if (!norm) return null;
+
+  const exactRows = stmts.getSimiTeachExact.all(chatJid || "", norm);
+  if (exactRows.length) {
+    const localRows = exactRows.filter((r) => r.chat_jid === chatJid);
+    const pool = localRows.length ? localRows : exactRows;
+    return pool[Math.floor(Math.random() * pool.length)]?.reply || null;
+  }
+
+  const allRows = stmts.getSimiTeachScope.all(chatJid || "");
+  const paddedInput = ` ${norm} `;
+  const matched = allRows.find((r) => r.trigger_norm.length >= 2 && paddedInput.includes(` ${r.trigger_norm} `));
+  if (!matched) return null;
+
+  const sameTriggerPool = allRows.filter((r) => r.trigger_norm === matched.trigger_norm && r.chat_jid === matched.chat_jid);
+  const pool = sameTriggerPool.length ? sameTriggerPool : [matched];
+  return pool[Math.floor(Math.random() * pool.length)]?.reply || null;
+}
+
+export function listSimiTeach(chatJid) {
+  return chatJid ? stmts.listSimiTeachChat.all(chatJid) : [];
+}
+
+export function deleteSimiTeach(chatJid, idOrTrigger) {
+  if (!chatJid || !idOrTrigger) return 0;
+  const num = Number(idOrTrigger);
+  if (Number.isInteger(num) && num > 0) {
+    return stmts.deleteSimiTeachById.run(num, chatJid).changes;
+  }
+  return stmts.deleteSimiTeachByTrigger.run(normalizeTrigger(idOrTrigger), chatJid).changes;
+}
+
+export function addReminder({ chatJid, userJid, message, dueAt, repeatMs = 0 }) {
+  const info = stmts.insertReminder.run(chatJid, userJid, message, dueAt, repeatMs, Date.now());
+  return info.lastInsertRowid;
+}
+
+export function getDueReminders(now = Date.now()) {
+  return stmts.getDueReminders.all(now);
+}
+
+export function listReminders(chatJid) {
+  return chatJid ? stmts.listRemindersChat.all(chatJid) : [];
+}
+
+export function deleteReminder(id, chatJid = null) {
+  if (chatJid) return stmts.deleteReminder.run(id, chatJid).changes;
+  return stmts.deleteReminderById.run(id).changes;
+}
+
+export function clearReminders(chatJid) {
+  return chatJid ? stmts.clearRemindersChat.run(chatJid).changes : 0;
+}
+
+export function rescheduleReminder(id, nextDueAt) {
+  return stmts.rescheduleReminder.run(nextDueAt, id).changes;
+}
+
+export function saveNote({ scopeJid, name, content = "", mediaPath = "", mediaMime = "", createdBy = null }) {
+  const cleanName = String(name || "").toLowerCase().trim();
+  if (!scopeJid || !cleanName) return false;
+  stmts.saveNote.run(scopeJid, cleanName, content, mediaPath, mediaMime, createdBy, Date.now());
+  return true;
+}
+
+export function getNote(scopeJid, name) {
+  const cleanName = String(name || "").toLowerCase().trim();
+  return scopeJid && cleanName ? stmts.getNote.get(scopeJid, cleanName) || null : null;
+}
+
+export function listNotes(scopeJid) {
+  return scopeJid ? stmts.listNotes.all(scopeJid) : [];
+}
+
+export function deleteNote(scopeJid, name) {
+  const cleanName = String(name || "").toLowerCase().trim();
+  return scopeJid && cleanName ? stmts.deleteNote.run(scopeJid, cleanName).changes : 0;
 }
 
 export function backupDatabase() {

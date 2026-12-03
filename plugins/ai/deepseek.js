@@ -1,7 +1,7 @@
 import { downloadMediaMessage } from "baileys";
 import { res } from "../../src/response.js";
 import deepseek from "../../src/scrape/deepseek.js";
-import { formatToWhatsApp, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
+import { formatToWhatsApp, trackBotAiMessage, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
 const sessions = new Map();
 const sentBotMsgIds = new Set();
@@ -168,6 +168,7 @@ async function runDeepSeek(m, sock, rawInput, command = "deepseek") {
     if (waitMsg?.key?.id) {
       if (sentBotMsgIds.size >= 500) sentBotMsgIds.clear();
       sentBotMsgIds.add(waitMsg.key.id);
+      trackBotAiMessage(waitMsg.key.id);
     }
 
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
