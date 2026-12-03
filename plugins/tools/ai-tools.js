@@ -6,7 +6,7 @@ import { convertToOpus } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import { config } from "../../src/config.js";
 
-const MODEL = config.geminiModel || "gemini-2.5-flash";
+const MODEL = config.geminiModel || "gemini-3.5-flash-lite";
 
 const LANGUAGES = {
   id: "Indonesia",

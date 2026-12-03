@@ -4,7 +4,7 @@ import { GoogleGenAI } from "@google/genai";
 import { res } from "../../src/response.js";
 import { config } from "../../src/config.js";
 
-const MODEL = config.geminiModel || "gemini-2.5-flash";
+const MODEL = config.geminiModel || "gemini-3.5-flash-lite";
 
 export default {
   cmd: ["summarize", "ringkas", "rangkum", "summary"],

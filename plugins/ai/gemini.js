@@ -6,8 +6,8 @@ import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
 import { formatToWhatsApp, normJid, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
-const PRIMARY_MODEL = config.geminiModel || "gemini-2.5-flash";
-const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-2.5-flash", "gemini-2.5-flash-lite"].filter(Boolean))];
+const PRIMARY_MODEL = config.geminiModel || "gemini-3.5-flash-lite";
+const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
 const HISTORY_DIR = "./data/history";
 const MAX_HISTORY = 18;
 const sentBotMsgIds = new Set();
@@ -59,7 +59,6 @@ async function generateWithFallback(ai, contents) {
         config: {
           systemInstruction: WHATSAPP_CHAT_PERSONA,
           temperature: 0.85,
-          thinkingConfig: { thinkingBudget: 0 },
         },
       });
     } catch (err) {
