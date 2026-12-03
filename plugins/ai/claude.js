@@ -38,16 +38,22 @@ function rememberClaudeMsg(keyId) {
 }
 
 async function resolveAttachment(m, sock) {
-  const q = m.quoted || m;
+  const selfData = m.msg || m;
+  const selfMime = selfData.mimetype || m.mimetype || selfData.mediaType || "";
+  const isSelfMedia = /image|video|audio|application|text|pdf|document/i.test(selfMime);
+
+  const q = isSelfMedia ? m : m.quoted || m;
   const msgData = q.msg || q;
   const rawMime = msgData.mimetype || q.mimetype || msgData.mediaType || "";
   const isMedia = /image|video|audio|application|text|pdf|document/i.test(rawMime);
   if (!isMedia) return null;
 
-  const { mime: fetchedMime, buffer } = await getMedia(m, sock);
+  const buffer = isSelfMedia
+    ? (await m.download?.()) || (await getMedia({ ...m, quoted: null }, sock)).buffer
+    : (await getMedia(m, sock)).buffer;
   if (!buffer?.length) throw new Error("Gagal mengunduh lampiran dari WhatsApp.");
 
-  const cleanMime = (fetchedMime || rawMime).split(";")[0].trim() || "application/octet-stream";
+  const cleanMime = rawMime.split(";")[0].trim() || "application/octet-stream";
   const ext = mime.extension(cleanMime) || "bin";
   const fileName = msgData.fileName || `file_${Date.now()}.${ext}`;
   const mimeType = mime.lookup(fileName) || cleanMime;
@@ -67,10 +73,10 @@ async function handleModelsList(m) {
 
   await m.reply(
     `*DAFTAR MODEL CLAUDE*\n` +
-      `> Default: *${cleanModelDisplayId(cfg.defaultModel)}* (${cfg.defaultEffort}) | Thinking: *${cfg.enableThinking ? "ON" : "OFF"}*\n` +
-      `> Effort: \`low\`, \`medium\`, \`high\`, \`extra\`, \`max\`\n\n` +
-      `${rows}\n\n` +
-      `_Contoh: ${m.prefix}claude sonnet high jelasin kode ini_`
+    `> Default: *${cleanModelDisplayId(cfg.defaultModel)}* (${cfg.defaultEffort}) | Thinking: *${cfg.enableThinking ? "ON" : "OFF"}*\n` +
+    `> Effort: \`low\`, \`medium\`, \`high\`, \`extra\`, \`max\`\n\n` +
+    `${rows}\n\n` +
+    `_Contoh: ${m.prefix}claude sonnet high jelasin kode ini_`
   );
   await m.react("✅");
 }
@@ -118,8 +124,8 @@ async function handleConversationsList(m) {
 
   await m.reply(
     `*DAFTAR OBROLAN CLAUDE*\n` +
-      `> Aktif: *${formatStatusLine()}* | Total: *${list.length}*\n\n` +
-      `${sections.join("\n\n")}`
+    `> Aktif: *${formatStatusLine()}* | Total: *${list.length}*\n\n` +
+    `${sections.join("\n\n")}`
   );
   await m.react("✅");
 }
@@ -145,7 +151,7 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
       if (quotedText) {
         promptInput = `[Konteks pesan yang dibalas: "${quotedText.slice(0, 3000)}"]\n\nJelaskan atau tanggapi pesan ini.`;
       } else {
-        await ensureConfigReady({ requireChatId: true }).catch(() => {});
+        await ensureConfigReady({ requireChatId: true }).catch(() => { });
         await ensureActiveMetaLoaded();
         const latestCfg = loadClaudeConfig();
         return m.reply(
@@ -158,9 +164,9 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
               "models | list | new | reset",
             ],
             `• Obrolan aktif: *${formatStatusLine()}*\n` +
-              `• Default: *${cleanModelDisplayId(latestCfg.defaultModel)}* (${latestCfg.defaultEffort}) | Thinking: *${latestCfg.enableThinking ? "ON" : "OFF"}*\n` +
-              `• Manajemen: \`.${command} models\`, \`list\`, \`new\`, \`rename\`, \`pin\`, \`unpin\`, \`del\`, \`use\`\n` +
-              `• Setup Owner: \`.${command} setcookie\`, \`setorg\`, \`setmodel\`, \`seteffort\`, \`setthinking\``,
+            `• Default: *${cleanModelDisplayId(latestCfg.defaultModel)}* (${latestCfg.defaultEffort}) | Thinking: *${latestCfg.enableThinking ? "ON" : "OFF"}*\n` +
+            `• Manajemen: \`.${command} models\`, \`list\`, \`new\`, \`rename\`, \`pin\`, \`unpin\`, \`del\`, \`use\`\n` +
+            `• Setup Owner: \`.${command} setcookie\`, \`setorg\`, \`setmodel\`, \`seteffort\`, \`setthinking\``,
             "Claude AI Assistant (Support teks, gambar, dokumen & ZIP)"
           )
         );
@@ -199,7 +205,7 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
       for (const f of result.outputFiles) {
         try {
           downloaded.push(await downloadOutputFile(f, activeCfg.chatId));
-        } catch {}
+        } catch { }
       }
       if (downloaded.length > 0) {
         for (let i = 0; i < downloaded.length; i++) {
@@ -217,7 +223,7 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
           if (i === 0) rememberClaudeMsg(sentDoc?.key?.id);
         }
         if (waitMsg?.key) {
-          await sock.sendMessage(m.from, { text: `_${downloaded.length} berkas selesai dikirim._`, edit: waitMsg.key }).catch(() => {});
+          await sock.sendMessage(m.from, { text: `_${downloaded.length} berkas selesai dikirim._`, edit: waitMsg.key }).catch(() => { });
         }
         return await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
       }
@@ -230,10 +236,10 @@ async function runClaudeChat(m, sock, rawInput, command = "claude") {
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
   } catch (err) {
     console.error("[CLAUDE_ERR]", err?.response?.data || err?.message || err);
-    await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
+    await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
     const errText = formatClaudeError(err);
     if (waitMsg?.key) {
-      await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => {});
+      await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => { });
     } else {
       await m.reply(errText);
     }
@@ -346,10 +352,10 @@ const claude = {
         return m.reply(
           res.success(
             `Obrolan baru Claude dibuat${keepCurrent ? "" : " & diset aktif"}.\n` +
-              `> *Judul:* ${created.title || promptText}\n` +
-              `> *ID:* \`${newId}\`\n` +
-              `> https://claude.ai/chat/${newId}` +
-              (created.text ? `\n\n${created.text}` : "")
+            `> *Judul:* ${created.title || promptText}\n` +
+            `> *ID:* \`${newId}\`\n` +
+            `> https://claude.ai/chat/${newId}` +
+            (created.text ? `\n\n${created.text}` : "")
           )
         );
       }
@@ -402,7 +408,7 @@ const claude = {
         return m.reply(res.success(`Obrolan \`${targetId}\` berhasil dihapus.`));
       }
     } catch (err) {
-      await m.react("❌").catch(() => {});
+      await m.react("❌").catch(() => { });
       return m.reply(formatClaudeError(err));
     }
 
@@ -414,7 +420,9 @@ const claude = {
     if (isCommandMessage(handler, m.body)) return;
 
     const input = (m.text || m.body || "").trim();
-    if (!input) return;
+    const selfMime = (m.msg || m).mimetype || m.mimetype || "";
+    const hasMedia = /image|video|audio|application|text|pdf|document/i.test(selfMime);
+    if (!input && !hasMedia) return;
 
     return runClaudeChat(m, sock, input, "claude");
   },

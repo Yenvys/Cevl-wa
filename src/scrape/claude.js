@@ -69,6 +69,10 @@ function normalizeCookieInput(raw) {
     }
     if (pairs.length) return pairs.join("; ");
   }
+  const spacePair = s.match(/^(sessionKey|sessionKeyLC|lastActiveOrg|anthropic-device-id)\s+([^\s;]+)$/i);
+  if (spacePair) {
+    return `${spacePair[1]}=${spacePair[2]}`;
+  }
   return s;
 }
 
