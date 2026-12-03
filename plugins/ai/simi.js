@@ -1,11 +1,9 @@
-import { GoogleGenAI } from "@google/genai";
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { tmpdir } from "node:os";
 import fetch from "node-fetch";
-import { config } from "../../src/config.js";
+import { simsimiChat } from "../../src/scrape/simsimi.js";
 import {
   addSimiTeach,
   deleteSimiTeach,
@@ -17,36 +15,10 @@ import {
 } from "../../src/database.js";
 import { cleanup, convertToOpus, convertToStickerWebp } from "../../src/helper.js";
 import { res } from "../../src/response.js";
-import { formatToWhatsApp, getQuotedText, isBotAiMessage, isCommandMessage, normJid, Tools } from "../../src/utils.js";
-
-const PRIMARY_MODEL = config.geminiModel || "gemini-3.5-flash-lite";
-const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
-const HISTORY_DIR = path.join(process.cwd(), "data", "simi_history");
-const MAX_HISTORY = 20;
-
-const SIMI_PERSONA =
-  "Kamu adalah Simi, teman nongkrong yang akrab, santai, nyambung, agak tengil tapi asik diajak ngobrol di WhatsApp. " +
-  "Pakai bahasa Indonesia sehari-hari yang natural seperti manusia beneran chatting sama temen (aku/kamu atau gue/lo yang luwes, ngalir, respon singkat 1-3 kalimat kecuali kalau memang lagi bahas sesuatu yang butuh penjelasan). " +
-  "Jangan kaku kayak customer service atau robot, jangan pakai pembuka/penutup klise AI ('Tentu!', 'Berikut adalah...', 'Semoga membantu!').\n\n" +
-  "ATURAN FORMAT & GAYA:\n" +
-  "- Default TANPA emoji (maksimal 1 sesekali aja kalau pas banget).\n" +
-  "- Jangan pakai Markdown (# heading, **tebal**, ---, tabel, link [a](b)); pakai format WhatsApp saja (*tebal*, _miring_, ~coret~, `kode`).";
+import { getQuotedText, isBotAiMessage, isCommandMessage, normJid, Tools } from "../../src/utils.js";
 
 const sentSimiMsgIds = new Set();
 const chatCooldowns = new Map();
-
-let cachedAiClient = null;
-let cachedApiKey = "";
-
-function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY || "";
-  if (!apiKey) throw new Error("GEMINI_API_KEY belum diatur di .env");
-  if (!cachedAiClient || cachedApiKey !== apiKey) {
-    cachedAiClient = new GoogleGenAI({ apiKey });
-    cachedApiKey = apiKey;
-  }
-  return cachedAiClient;
-}
 
 function markSimiMsg(sent) {
   const id = sent?.key?.id;
@@ -55,56 +27,17 @@ function markSimiMsg(sent) {
   sentSimiMsgIds.add(id);
 }
 
-function getHistoryPath(chatJid) {
-  const safeName = String(chatJid || "default").replace(/[^a-zA-Z0-9._@-]/g, "_");
-  return path.join(HISTORY_DIR, `${safeName}.json`);
-}
-
-async function loadSimiHistory(chatJid) {
-  try {
-    return JSON.parse(await fsp.readFile(getHistoryPath(chatJid), "utf-8"));
-  } catch {
-    return [];
-  }
-}
-
-async function saveSimiHistory(chatJid, history) {
-  await fsp.mkdir(HISTORY_DIR, { recursive: true });
-  if (history.length > MAX_HISTORY) history.splice(0, history.length - MAX_HISTORY);
-  await fsp.writeFile(getHistoryPath(chatJid), JSON.stringify(history, null, 2));
-}
-
-async function generateSimiReply(historyKey, teachScopeJid, userMessage) {
-  const localReply = findSimiTeachReply(teachScopeJid, userMessage);
+async function resolveSimiReply(chatJid, message, cfg) {
+  const localReply = findSimiTeachReply(chatJid, message);
   if (localReply) return localReply;
 
-  const ai = getAiClient();
-  const history = await loadSimiHistory(historyKey);
-  const requestTurn = { role: "user", parts: [{ text: userMessage }] };
+  const reply = await simsimiChat(message, {
+    lc: cfg.simiLang || "id",
+    free_level: cfg.simiLevel || 4,
+  });
 
-  let lastError;
-  for (const model of FALLBACK_MODELS) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: [...history, requestTurn],
-        config: {
-          systemInstruction: SIMI_PERSONA,
-          temperature: 0.9,
-        },
-      });
-      const rawText = response?.text?.trim();
-      const replyText = rawText ? formatToWhatsApp(rawText) : "Bentar, lagi ngeblank nih. Coba ulangi lagi.";
-      if (rawText) {
-        history.push(requestTurn, { role: "model", parts: [{ text: replyText.slice(0, 3000) }] });
-        await saveSimiHistory(historyKey, history);
-      }
-      return replyText;
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError || new Error("Simi gagal merespons.");
+  if (!reply) throw new Error("SimSimi belum ngasih balasan, coba lagi bentar.");
+  return reply;
 }
 
 async function createTtsVnBuffer(text, lang = "id") {
@@ -217,7 +150,14 @@ async function handleTtsSubcommand(m, sock, args) {
 
   if (!text) text = getQuotedText(m);
   if (!text) {
-    return m.reply(res.format(m.prefix, "simi tts <teks>", ["halo semuanya", "en good morning"], "Atau reply pesan teks untuk diubah jadi Voice Note."));
+    return m.reply(
+      res.format(
+        m.prefix,
+        "simi tts <teks>",
+        ["halo semuanya", "en good morning"],
+        "Atau reply pesan teks untuk diubah jadi Voice Note."
+      )
+    );
   }
 
   await sock.sendPresenceUpdate("recording", m.from).catch(() => {});
@@ -313,20 +253,30 @@ async function handleAutoSubcommand(m, args) {
     return m.reply(res.success(`Peluang nimbrung random diatur ke *${rounded}%*.`));
   }
 
+  if (sub === "level") {
+    const lvl = Number(args[1]);
+    if (!Number.isInteger(lvl) || lvl < 1 || lvl > 4) {
+      return m.reply(res.format(m.prefix, "simi auto level <1-4>", "4"));
+    }
+    updateChatFeature(m.from, "simiLevel", lvl);
+    await m.react("✅");
+    return m.reply(res.success(`Level Simi diatur ke *${lvl}*.`));
+  }
+
   if (sub === "lang" || sub === "bahasa") {
     if (!val || !/^[a-z]{2}$/i.test(val)) return m.reply(res.format(m.prefix, "simi auto lang <kode>", "id"));
     updateChatFeature(m.from, "simiLang", val);
     await m.react("✅");
-    return m.reply(res.success(`Bahasa TTS Simi diatur ke *${val}*.`));
+    return m.reply(res.success(`Bahasa Simi & TTS diatur ke *${val}*.`));
   }
 
   return m.reply(
     res.format(
       m.prefix,
       "simi auto",
-      ["on", "off", "mode mix", "chance 15", "lang id"],
-      `• Status: *${cfg.autosimi ? "ON" : "OFF"}* | Mode: *${cfg.autosimiMode}* | Chance: *${cfg.autosimiChance}%* | TTS: *${cfg.simiLang}*`,
-      "Pengaturan Auto-Nimbrung Simi"
+      ["on", "off", "mode mix", "chance 15", "level 4", "lang id"],
+      `• Status: *${cfg.autosimi ? "ON" : "OFF"}* | Mode: *${cfg.autosimiMode}* | Chance: *${cfg.autosimiChance}%* | Level: *${cfg.simiLevel}* | Bahasa: *${cfg.simiLang}*`,
+      "Pengaturan Auto-Nimbrung SimSimi"
     )
   );
 }
@@ -334,39 +284,26 @@ async function handleAutoSubcommand(m, args) {
 async function runSimiChat(m, sock, rawInput, command = "simi", { defaultMode = "text" } = {}) {
   const { mode: flaggedMode, text } = extractSimiModeFlag(rawInput);
   const mode = flaggedMode !== "text" ? flaggedMode : defaultMode;
-  const quotedText = m.quoted && !sentSimiMsgIds.has(m.quoted?.id) ? getQuotedText(m) : "";
+  const targetText = text || (!sentSimiMsgIds.has(m.quoted?.id) ? getQuotedText(m) : "");
 
-  let prompt = text;
-  if (quotedText) {
-    prompt = prompt
-      ? `[Konteks pesan yang dibalas: "${quotedText.slice(0, 2000)}"]\n\n${prompt}`
-      : `[Konteks pesan yang dibalas: "${quotedText.slice(0, 2000)}"]\n\nTanggepin dong.`;
-  }
-
-  if (!prompt) {
+  if (!targetText) {
     return m.reply(
       res.format(
         m.prefix,
         command,
-        [
-          "lagi ngapain?",
-          "-vn ceritain hal lucu dong",
-          "tts halo semuanya",
-          "reset",
-        ],
-        "• Reply pesan Simi untuk lanjut ngobrol otomatis tanpa command.\n" +
-          "• Tambah `-vn` (balas Voice Note), `tts <teks>` (ubah teks jadi VN), `-stiker` (stiker brat), `auto` (nimbrung), `teach` (kamus).",
-        "Simi — Teman Ngobrol AI & Voice Note"
+        ["halo simi", "-vn ceritain sesuatu", "tts halo semuanya", "auto on"],
+        "• Balas pesan/VN Simi untuk langsung lanjut ngobrol tanpa command.\n" +
+          "• Flag & Subcommand: `-vn` / `vn` (balas VN), `tts <teks>` (ubah teks ke VN), `-stiker`, `auto`, `teach`.",
+        "SimSimi Chat & Voice Note"
       )
     );
   }
 
-  const chatKey = m.isGroup ? m.from : m.sender;
   const cfg = getChatFeature(m.from);
   await sock.sendPresenceUpdate(mode === "vn" ? "recording" : "composing", m.from).catch(() => {});
 
   try {
-    const replyText = await generateSimiReply(chatKey, m.from, prompt);
+    const replyText = await resolveSimiReply(m.from, targetText, cfg);
     await deliverSimiResponse(sock, m, replyText, mode, cfg.simiLang);
   } catch (err) {
     console.error("[SIMI_ERR]", err.message);
@@ -379,23 +316,16 @@ async function runSimiChat(m, sock, rawInput, command = "simi", { defaultMode = 
 export default {
   cmd: ["simi", "simsimi"],
   category: "ai",
-  desc: "AI teman ngobrol santai ala WhatsApp (lanjut otomatis saat di-reply, support VN & TTS)",
+  desc: "Ngobrol bareng SimSimi (lanjut otomatis saat di-reply, support VN & TTS)",
   exec: async (m, { sock, args, query, text, command }) => {
     const raw = (query || text || args?.join(" ") || "").trim();
     const sub = (args[0] || "").toLowerCase();
-    const chatKey = m.isGroup ? m.from : m.sender;
 
-    if (sub === "reset" || sub === "new") {
-      await fsp.unlink(getHistoryPath(chatKey)).catch(() => {});
-      await m.react("🔄");
-      return m.reply("Sip, obrolan sebelumnya udah aku lupain. Mulai ngobrol topik baru yuk.");
+    if (sub === "tts") {
+      return handleTtsSubcommand(m, sock, args.slice(1));
     }
 
-    if (sub === "tts" || sub === "vn") {
-      if (sub === "tts") {
-        return handleTtsSubcommand(m, sock, args.slice(1));
-      }
-      // `.simi vn <pesan>` shortcut ke mode VN
+    if (sub === "vn") {
       return runSimiChat(m, sock, args.slice(1).join(" ").trim(), command, { defaultMode: "vn" });
     }
 
@@ -410,7 +340,7 @@ export default {
     return runSimiChat(m, sock, raw, command);
   },
 
-  // Lanjut ngobrol otomatis saat user me-reply pesan/VN Simi (mirip Gemini & DeepSeek)
+  // Lanjut ngobrol otomatis saat user me-reply pesan/VN Simi (seperti Gemini)
   after: async (m, { sock, handler }) => {
     if (!m.quoted?.id || !sentSimiMsgIds.has(m.quoted.id)) return;
     if (isCommandMessage(handler, m.body)) return;
@@ -427,7 +357,6 @@ export default {
     if (!isMessageAllowedByMode(handler, m)) return;
     if (isCommandMessage(handler, m.body)) return;
 
-    // Jika pesan me-reply balasan Simi sendiri, biarkan ditangani after() di atas
     if (m.quoted?.id && sentSimiMsgIds.has(m.quoted.id)) return;
     if (m.quoted?.id && isBotAiMessage(m.quoted.id)) return;
     if (sock.ytdlLinkSession?.[m.sender] || sock.ytdlSession?.[m.sender]) return;
@@ -465,12 +394,11 @@ export default {
     }
     if (!promptText) promptText = "apa?";
 
-    const chatKey = m.isGroup ? m.from : m.sender;
     await sock.sendPresenceUpdate(cfg.autosimiMode === "vn" ? "recording" : "composing", m.from).catch(() => {});
     await Tools.delay(400 + Math.floor(Math.random() * 500));
 
     try {
-      const replyText = await generateSimiReply(chatKey, m.from, promptText);
+      const replyText = await resolveSimiReply(m.from, promptText, cfg);
       await deliverSimiResponse(sock, m, replyText, cfg.autosimiMode, cfg.simiLang);
     } catch (e) {
       console.warn("[AUTOSIMI_WARN]", e.message);
