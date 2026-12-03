@@ -1,6 +1,7 @@
 import { downloadMediaMessage } from "baileys";
 import { res } from "../../src/response.js";
 import deepseek from "../../src/scrape/deepseek.js";
+import { formatToWhatsApp, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
 const sessions = new Map();
 const sentBotMsgIds = new Set();
@@ -113,6 +114,11 @@ async function runDeepSeek(m, sock, rawInput, command = "deepseek") {
       sessions.set(sessionKey, sess);
     }
 
+    let promptToSend = finalPrompt || "Analisis dan jelaskan isi berkas/gambar ini dengan gaya santai.";
+    if (!sess.parentMessageId) {
+      promptToSend = `[Instruksi Gaya Bicara:\n${WHATSAPP_CHAT_PERSONA}]\n\nPesan user: ${promptToSend}`;
+    }
+
     let result;
     if (isSupportedMedia) {
       const buffer =
@@ -128,13 +134,13 @@ async function runDeepSeek(m, sock, rawInput, command = "deepseek") {
         token,
         buffer,
         fileName,
-        finalPrompt || "Analisis dan jelaskan isi berkas/gambar ini secara lengkap.",
+        promptToSend,
         sess.sessionId,
         sess.parentMessageId,
         { thinking, search }
       );
     } else {
-      result = await deepseek.chat(token, finalPrompt, sess.sessionId, sess.parentMessageId, { thinking, search });
+      result = await deepseek.chat(token, promptToSend, sess.sessionId, sess.parentMessageId, { thinking, search });
     }
 
     if (result.message_id) {
@@ -147,7 +153,8 @@ async function runDeepSeek(m, sock, rawInput, command = "deepseek") {
       output += `*💭 Proses Berpikir:*\n> _${thinkSnippet.replace(/\n+/g, "\n> ")}_\n\n`;
     }
 
-    output += result.reply || "_Tidak ada respons teks dari DeepSeek._";
+    const replyBody = result.reply ? formatToWhatsApp(result.reply) : "_Lagi bingung nih, nggak keluar jawabannya._";
+    output += replyBody;
 
     if (search && result.search_results?.length) {
       const topSources = result.search_results

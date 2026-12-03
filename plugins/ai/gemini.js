@@ -4,22 +4,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
-import { normJid } from "../../src/utils.js";
+import { formatToWhatsApp, normJid, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
 const PRIMARY_MODEL = config.geminiModel || "gemini-2.0-flash";
 const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean))];
 const HISTORY_DIR = "./data/history";
 const MAX_HISTORY = 18;
-
-const SYSTEM_INSTRUCTION =
-  "Kamu adalah teman ngobrol yang asik, santai, cerdas, dan nyambung di WhatsApp. " +
-  "Ngobrol lah dengan bahasa Indonesia sehari-hari yang natural seperti manusia beneran chatting sama teman di WA " +
-  "(pakai aku/kamu yang akrab dan luwes, jangan kaku seperti robot atau customer service, jangan pakai pembuka klise seperti 'Tentu! Berikut adalah...' atau 'Sebagai asisten AI...'). " +
-  "Kalau pertanyaannya santai, jawab singkat-ngalir seperti chat WA biasa; kalau pertanyaannya teknis/serius, tetap jawab akurat, rapi, dan jelas tapi tetap terasa manusiawi.\n\n" +
-  "ATURAN FORMAT WHATSAPP (WAJIB DIPATUHI):\n" +
-  "- JANGAN pakai format Markdown seperti heading (#, ##, ###), bold dua bintang (**teks**), garis pemisah (---), link [teks](url), atau tabel Markdown (| col |).\n" +
-  "- Pakai format asli WhatsApp saja: *tebal* (satu bintang), _miring_ (underscore), ~coret~ (tilde), `kode` / ```blok kode```, dan poin list biasa pakai `-` atau angka `1.`.\n" +
-  "- Jika butuh menampilkan tautan, tulis langsung URL-nya.";
 
 let cachedAiClient = null;
 let cachedApiKey = "";
@@ -58,28 +48,6 @@ function getQuotedText(q) {
   return q?.text || q?.body || q?.caption || q?.msg?.text || q?.msg?.caption || q?.msg?.conversation || q?.msg?.extendedTextMessage?.text || "";
 }
 
-function formatToWhatsApp(text = "") {
-  const codeBlocks = [];
-  let out = String(text).replace(/```[\s\S]*?```/g, (block) => {
-    const idx = codeBlocks.push(block) - 1;
-    return `\u0000CODEBLOCK_${idx}\u0000`;
-  });
-
-  // Markdown links [label](url) -> label (url)
-  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)");
-  // Markdown headings ### Title -> *Title*
-  out = out.replace(/^[ \t]*#{1,6}[ \t]+(.+)$/gm, (_, title) => `*${title.replace(/\*\*/g, "").trim()}*`);
-  // Markdown double-asterisk **bold** -> WhatsApp single-asterisk *bold*
-  out = out.replace(/\*\*([^\n*]+?)\*\*/g, "*$1*");
-  // Horizontal rules (---, ***, ___) -> remove
-  out = out.replace(/^[ \t]*([-*_])\1{2,}[ \t]*$/gm, "");
-  // Collapse excessive blank lines
-  out = out.replace(/\n{3,}/g, "\n\n").trim();
-
-  out = out.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)] || "");
-  return out;
-}
-
 async function generateWithFallback(ai, contents) {
   let lastError;
   for (const model of FALLBACK_MODELS) {
@@ -88,7 +56,7 @@ async function generateWithFallback(ai, contents) {
         model,
         contents,
         config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
+          systemInstruction: WHATSAPP_CHAT_PERSONA,
           temperature: 0.85,
         },
       });
