@@ -101,10 +101,12 @@ const menu = {
 
     const unique = Array.from(new Set(handler.plugins.values())).filter((p) => p.cmd);
     const catMap = groupPluginsByCategory(unique);
+    const userDisplay = m.pushName && m.pushName !== "Unknown" ? `*${m.pushName.trim()}*` : "there";
+    const menuCmd = prefix ? `${prefix}menu` : "menu";
 
-    let menuText = `*♯ Cevl Menu*\n_${getGreeting()}_\n\n> MODE : ${handler.mode.toUpperCase()}\n> PREFIX : | ${displayPrefix} |\n> TOTAL : ${unique.length} Commands\n${readMore}\n`;
+    let menuText = `*♯ Cevl Menu*\n> Hii ${userDisplay} 👋 ${getGreeting()}, I'm *Cevl*.\n\n*♯ Information*\n> Mode : ${handler.mode.toUpperCase()}\n> Prefix : | ${displayPrefix} |\n> Total : ${unique.length} Commands\n> Runtime : ${formatUptime(process.uptime())}\n\n_Ketik ${menuCmd} <kategori> untuk filter, atau baca selengkapnya ↓_\n${readMore}\n`;
     for (const cat of Object.keys(catMap).sort()) {
-      menuText += `\n*♯ ${prefix ? `${prefix}menu` : "menu"} ${cat.toLowerCase()}*\n`;
+      menuText += `\n*♯ ${menuCmd} ${cat.toLowerCase()}*\n`;
       const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
       for (const p of sorted) {
         const name = Array.isArray(p.cmd) ? p.cmd[0] : p.cmd;
@@ -112,7 +114,7 @@ const menu = {
       }
     }
 
-    menuText += `\n_Tip: Gunakan ${prefix ? `${prefix}menu` : "menu"} <command> untuk detail command._`;
+    menuText += `\n_Tip: Gunakan ${menuCmd} <command> untuk detail command._`;
     await m.reply(menuText.trim());
   },
 };
