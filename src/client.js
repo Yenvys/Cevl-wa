@@ -201,7 +201,7 @@ export async function startSock(sessionId, logger, onSocketReady, _retryCount = 
 
   // Pasang wrapper & event handler sebelum connection === "open" agar ev.flush() tidak lolos tanpa listener
   await wrapSocket(sock);
-  if (onSocketReady) await onSocketReady(sock, { isReconnect: _retryCount > 0 });
+  if (onSocketReady) await onSocketReady(sock, { isReconnect: _retryCount > 0, isOpenEvent: false });
 
   sock.ev.on("creds.update", enqueueSaveCreds);
   sock.ev.on("messages.upsert", () => {

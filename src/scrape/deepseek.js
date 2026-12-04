@@ -385,22 +385,7 @@ export async function chatWithImage(token, imagePath, prompt, sessionId, parentM
   return chatWithFile(token, imagePath, prompt, sessionId, parentMessageId, opts);
 }
 
-export function readToken() {
-  if (process.env.DS_TOKEN) return process.env.DS_TOKEN.trim();
-  if (process.env.DEEPSEEK_TOKEN) return process.env.DEEPSEEK_TOKEN.trim();
-
-  for (const file of [DATA_TOKEN_PATH, ROOT_TOKEN_PATH]) {
-    try {
-      if (fs.existsSync(file)) {
-        const t = fs.readFileSync(file, "utf8").trim();
-        if (t) return t;
-      }
-    } catch {}
-  }
-  return null;
-}
-
-export function saveToken(rawToken) {
+export function normalizeToken(rawToken) {
   let clean = String(rawToken || "").trim().replace(/^Bearer\s+/i, "");
   // Jika user langsung copy JSON {"value":"..."} atau JS preview {value: "..."} dari LocalStorage
   if (clean.startsWith("{")) {
@@ -412,7 +397,25 @@ export function saveToken(rawToken) {
       if (match?.[1]) clean = match[1].trim();
     }
   }
-  clean = clean.replace(/^["']|["']$/g, "");
+  return clean.replace(/^["']|["']$/g, "").trim();
+}
+
+export function readToken() {
+  for (const file of [DATA_TOKEN_PATH, ROOT_TOKEN_PATH]) {
+    try {
+      if (fs.existsSync(file)) {
+        const t = normalizeToken(fs.readFileSync(file, "utf8"));
+        if (t) return t;
+      }
+    } catch {}
+  }
+
+  const envToken = normalizeToken(process.env.DS_TOKEN || process.env.DEEPSEEK_TOKEN || "");
+  return envToken || null;
+}
+
+export function saveToken(rawToken) {
+  const clean = normalizeToken(rawToken);
   if (!clean) throw new Error("Token tidak boleh kosong.");
 
   const dir = path.dirname(DATA_TOKEN_PATH);

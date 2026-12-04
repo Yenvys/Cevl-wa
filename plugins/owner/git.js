@@ -10,14 +10,14 @@ const WORKSPACE_DIR = process.cwd();
 const GITHUB_TOKEN_PATH = DATA_PATHS.githubToken;
 
 function readGithubToken() {
-  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN.trim();
-  if (process.env.GH_TOKEN) return process.env.GH_TOKEN.trim();
   try {
     if (fs.existsSync(GITHUB_TOKEN_PATH)) {
       const val = fs.readFileSync(GITHUB_TOKEN_PATH, "utf-8").trim();
       if (val) return val;
     }
   } catch {}
+  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN.trim();
+  if (process.env.GH_TOKEN) return process.env.GH_TOKEN.trim();
   return "";
 }
 

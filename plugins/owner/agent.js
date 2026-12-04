@@ -343,7 +343,7 @@ function createModelSession(engine, { thinking = false } = {}) {
 
   const token = deepseek.readToken();
   if (!token) {
-    throw new Error("Token DeepSeek belum diatur (isi via `.ds settoken <token>` atau pilih `.agent -claude`).");
+    throw new Error("Token DeepSeek belum diatur (isi via `.ds settoken <userToken>`, `.ai engine claude`, atau `.ai -claude`).");
   }
   let sessionId = null;
   let parentMessageId = null;
@@ -361,7 +361,7 @@ function createModelSession(engine, { thinking = false } = {}) {
 }
 
 export default {
-  cmd: ["ai", "devai", "botdev"],
+  cmd: ["ai", "devai", "botdev", "agent"],
   category: "owner",
   desc: "AI Coding Agent untuk membuat/edit plugin bot langsung dari WhatsApp (Owner Only)",
   exec: async (m, { sock, handler, args, query, command }) => {
@@ -547,7 +547,12 @@ export default {
       console.error("[AGENT_ERR]", err);
       if (backups.size) rollbackBackups(backups);
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
-      const errText = res.error(err?.message || String(err));
+      const rawErr = err?.message || String(err);
+      const errMsg =
+        engine === "ds" && /invalid token|expired|401|403|unauthorized/i.test(rawErr)
+          ? `Token DeepSeek tidak valid / kedaluwarsa (${rawErr}).\n\nSolusi:\n• Perbarui token: *${m.prefix}ds settoken <userToken>*\n• Atau pakai Claude: *${m.prefix}${command} -claude <tugas>* (ubah permanen: *${m.prefix}${command} engine claude*)`
+          : rawErr;
+      const errText = res.error(errMsg);
       if (waitMsg?.key) {
         await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => { });
       } else {
