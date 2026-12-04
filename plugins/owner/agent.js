@@ -198,6 +198,19 @@ function rollbackBackups(backups) {
   }
 }
 
+async function syncLoadedPlugins(handler, backups) {
+  if (!handler || !backups?.size) return;
+  for (const [rel, info] of backups.entries()) {
+    if (!rel.startsWith("plugins/") || !rel.endsWith(".js")) continue;
+    const absPath = info.abs || path.join(WORKSPACE_DIR, rel);
+    if (fs.existsSync(absPath)) {
+      await handler._loadPlugin?.(absPath).catch(() => { });
+    } else {
+      handler._unloadPlugin?.(absPath);
+    }
+  }
+}
+
 async function executeAgentTool(action, backups) {
   const tool = action.tool;
 
@@ -351,7 +364,7 @@ export default {
   cmd: ["ai", "devai", "botdev"],
   category: "owner",
   desc: "AI Coding Agent untuk membuat/edit plugin bot langsung dari WhatsApp (Owner Only)",
-  exec: async (m, { sock, args, query, command }) => {
+  exec: async (m, { sock, handler, args, query, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
 
     const sub = (args[0] || "").toLowerCase();
@@ -502,6 +515,8 @@ export default {
         }
         doneResult = { summary: "Selesai diproses sesuai batas langkah.", commands: [] };
       }
+
+      await syncLoadedPlugins(handler, backups);
 
       const touched = Array.from(backups.keys());
       const cmdHint = Array.isArray(doneResult.commands) && doneResult.commands.length

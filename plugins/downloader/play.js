@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import yts from "yt-search";
 import sharp from "sharp";
 import axios from "axios";
@@ -7,6 +8,7 @@ import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { res } from "../../src/response.js";
 import { OmDownloader } from "../../src/omdown.js";
 import ytMusic from "../../src/scrape/ytmusic.js";
+import { ytDlpDownload, ytDlpSearch } from "../../src/scrape/ytdlp.js";
 
 const omDownloader = new OmDownloader();
 const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
@@ -41,7 +43,7 @@ async function resolveAudio(videoUrl) {
     console.warn("[PLAY] OmDownloader resolver failed, trying YouTube Music backup:", err.message);
   }
 
-  // Engine 3 (Backup): YouTube Music Innertube
+  // Engine 2 (Backup): YouTube Music Innertube
   try {
     const ytm = await ytMusic.download(videoUrl, { format: "mp3", buffer: true });
     if (ytm?.buffer?.length > 0 && ytm.buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
@@ -54,6 +56,26 @@ async function resolveAudio(videoUrl) {
     }
   } catch (err) {
     console.warn("[PLAY] YouTube Music backup failed:", err.message);
+  }
+
+  // Engine 3 (Backup): yt-dlp
+  try {
+    const dl = await ytDlpDownload(videoUrl, "mp3");
+    try {
+      const buffer = fs.readFileSync(dl.filePath);
+      if (buffer.length > 0 && buffer.length <= MAX_ORIGINAL_AUDIO_SIZE) {
+        return {
+          buffer,
+          title: dl.title,
+          duration: null,
+          url: videoUrl,
+        };
+      }
+    } finally {
+      dl.cleanup();
+    }
+  } catch (err) {
+    console.warn("[PLAY] yt-dlp backup failed:", err.message);
   }
 
   throw new Error("Gagal mengambil audio dari YouTube. Silakan coba beberapa saat lagi.");
@@ -228,10 +250,22 @@ export default {
       let vid;
 
       if (!isYouTubeUrl(input)) {
-        const search = await yts(input);
-        if (!search?.videos?.length) throw new Error("Lagu tidak ditemukan.");
-        vid = search.videos[0];
-        input = vid.url;
+        const search = await yts(input).catch(() => null);
+        if (search?.videos?.length) {
+          vid = search.videos[0];
+          input = vid.url;
+        } else {
+          const fallbackList = await ytDlpSearch(input, 1);
+          if (!fallbackList.length) throw new Error("Lagu tidak ditemukan.");
+          vid = {
+            title: fallbackList[0].title,
+            author: { name: fallbackList[0].channel },
+            timestamp: fallbackList[0].duration,
+            thumbnail: fallbackList[0].thumbnail,
+            url: fallbackList[0].url,
+          };
+          input = vid.url;
+        }
       } else {
         const detail = await yts(input);
         vid = detail?.videos?.[0] || detail;
