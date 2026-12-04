@@ -6,7 +6,7 @@ import DATA_PATHS from "./src/paths.js";
 import path from "path";
 import fs from "fs";
 import os from "os";
-import { startSock } from "./src/client.js";
+import { startSock, getActiveSock, getConnectionHealth, forceReconnect } from "./src/client.js";
 import { Handler } from "./src/handler.js";
 import { Logger } from "./src/logger.js";
 import { store, ensureAudioStickerPatched } from "./src/helper.js";
@@ -86,12 +86,12 @@ async function main() {
   await ensureAudioStickerPatched();
 
   try {
-    const onSocketReady = async (sock) => {
-      await handler.attach(sock);
+    const onSocketReady = async (sock, { isOpenEvent = true } = {}) => {
+      await handler.attach(sock, { reloadCron: Boolean(isOpenEvent) });
       listenAlertSchedule(sock);
     };
 
-    const sock = await startSock(sessionId, log, onSocketReady);
+    await startSock(sessionId, log, onSocketReady);
 
     log.success(`Cevl [${sessionId}] siap!`);
 
@@ -130,10 +130,46 @@ process.on("unhandledRejection", (reason, promise) => {
 
 main();
 
+// Watchdog ringan setiap 60s untuk mendeteksi socket zombie (terputus diam-diam tanpa event close)
+setInterval(async () => {
+  const sock = getActiveSock();
+  const health = getConnectionHealth();
+  if (!sock || !health.lastOpenAt || health.isReconnecting) return;
+
+  if (!sock.ws?.isOpen) {
+    if (Date.now() - health.lastActivityAt > 30000) {
+      await forceReconnect("WebSocket tertutup tanpa event close");
+    }
+    return;
+  }
+
+  if (Date.now() - health.lastActivityAt > 120000) {
+    try {
+      await sock.query(
+        {
+          tag: "iq",
+          attrs: {
+            id: sock.generateMessageTag(),
+            to: "s.whatsapp.net",
+            type: "get",
+            xmlns: "w:p",
+          },
+          content: [{ tag: "ping", attrs: {} }],
+        },
+        10000
+      );
+    } catch {
+      await forceReconnect("WA ping watchdog timeout (zombie socket)");
+    }
+  }
+}, 60000);
+
 setInterval(
   () => {
     const ram = (process.memoryUsage().rss / 1024 / 1024).toFixed(2);
-    console.log(`[HEARTBEAT] Bot Status: OK | Mem: ${ram} MB`);
+    const health = getConnectionHealth();
+    const stateLabel = health.isOpen ? "OK" : health.isReconnecting ? "RECONNECTING" : "DISCONNECTED";
+    console.log(`[HEARTBEAT] Bot Status: ${stateLabel} | Mem: ${ram} MB`);
   },
   1000 * 60 * 5,
 );

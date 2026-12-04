@@ -677,6 +677,8 @@ export const convertToMp4 = async (input) => {
 };
 
 export default async function wrapSocket(sock) {
+  if (!sock || sock.__celWrapped) return sock;
+  sock.__celWrapped = true;
   store.bind(sock.ev, sock);
   const oldSendMessage = sock.sendMessage;
   sock.generateMessageID = generateMessageID;
@@ -686,7 +688,8 @@ export default async function wrapSocket(sock) {
     if (!content.contextInfo) content.contextInfo = {};
 
     if (typeof jid === "string" && jid.endsWith("@g.us")) {
-      const duration = groupCache.get(jid);
+      const cached = groupCache.get(jid);
+      const duration = typeof cached === "number" ? cached : cached?.ephemeralDuration;
       if (duration) content.contextInfo.expiration = duration;
     }
     const res = await oldSendMessage.call(sock, jid, content, options);

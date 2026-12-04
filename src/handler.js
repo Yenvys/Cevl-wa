@@ -248,9 +248,13 @@ export class Handler {
     this.log.info("AutoClose Cron Scheduler Reloaded");
   }
 
-  async attach(sock) {
+  async attach(sock, { reloadCron = true } = {}) {
+    if (!sock) return;
     this.sock = sock;
-    this.reloadCron();
+    if (reloadCron) this.reloadCron();
+
+    if (sock.__celHandlerAttached) return;
+    sock.__celHandlerAttached = true;
 
     // Plugin attach hooks
     for (const [name, plugin] of this.plugins.entries()) {
@@ -324,222 +328,246 @@ export class Handler {
 
       if (upsert.type !== "notify") return;
 
-      for (const rawMsg of upsert.messages) {
-        // Antidelete check: protocol revocation (pesan ditarik)
-        const proto = rawMsg.message?.protocolMessage;
-        if (proto && (proto.type === 0 || proto.type === "REVOKE")) {
-          try {
-            const targetId = proto.key?.id;
-            const fromJid = rawMsg.key?.remoteJid;
-            if (targetId && fromJid?.endsWith("@g.us")) {
-              const settings = await getGroupSettings(fromJid);
-              if (settings?.antidelete) {
-                const deletedRaw = getRawMessageFromStoreById(targetId);
-                const deletedContent = deletedRaw?.message || getMessageFromStoreById(targetId);
-                if (deletedContent) {
-                  const sender = deletedRaw?.key?.participant || deletedRaw?.participant || rawMsg.key?.participant || "";
-                  const senderNum = sender.split("@")[0].replace(/[^0-9]/g, "");
-                  const textContent =
-                    deletedContent.conversation ||
-                    deletedContent.extendedTextMessage?.text ||
-                    deletedContent.imageMessage?.caption ||
-                    deletedContent.videoMessage?.caption ||
-                    "";
-
-                  const headerMsg = [
-                    "🗑️ *PESAN TERHAPUS TERDETEKSI*",
-                    "> Pesan yang ditarik berhasil dipulihkan oleh sistem Anti-Delete.",
-                    "",
-                    `• *Pengirim:* @${senderNum || "Member"}`,
-                    `• *Waktu:* ${new Date().toLocaleTimeString("id-ID")}`,
-                  ];
-
-                  if (textContent) {
-                    headerMsg.push("", `• *Isi Pesan:*`, `> ${textContent}`);
-                  }
-
-                  await sock.sendMessage(
-                    fromJid,
-                    {
-                      text: headerMsg.join("\n"),
-                      mentions: sender ? [sender] : [],
-                    },
-                    { quoted: rawMsg }
-                  );
-                }
-              }
-            }
-          } catch (errAntidelete) {
-            console.error("[ANTIDELETE HANDLER ERROR]", errAntidelete);
-          }
-        }
-
-        if (!rawMsg.message || rawMsg.message.protocolMessage) continue;
-
-        const m = await serialize(sock, rawMsg);
-        this.log.universal(m);
-
-        const ownerNumbers = Array.isArray(config.ownerNumbers) ? config.ownerNumbers : [];
-        m.isOwner = ownerNumbers.includes(m.sender?.split("@")[0]) || m.fromMe;
-
-        const settings = m.isGroup ? await getGroupSettings(m.from) : null;
-
-        await runDefender(m, { sock, handler: this });
-
-        // Muted Member Check: hapus pesan otomatis & blokir seluruh akses bot
-        if (m.isGroup && !m.fromMe && !m.isOwner) {
-          const muteCandidates = [
-            normJid(m.sender),
-            normJid(rawMsg.key?.participant),
-            normJid(rawMsg.key?.participantAlt),
-          ].filter(Boolean);
-          if (isMemberMuted(m.from, muteCandidates)) {
-            if (m.isBotAdmin) {
-              await sock.sendMessage(m.from, { delete: m.key }).catch(() => {});
-            }
-            continue;
-          }
-        }
-
-        // Auto Read
-        if (this.autoread && !m.fromMe && m.from !== "status@broadcast") {
-          await sock.readMessages([m.key]).catch(() => {});
-        }
-
-        // Auto React
-        if (this.autoreact && !m.fromMe && m.from !== "status@broadcast") {
-          const emojis = ["✨", "👍", "🔥", "❤️", "🤖", "⭐", "🎉", "👏"];
-          const randomEmoji = emojis[Math.floor(Math.random() * emojis.length)];
-          await sock.sendMessage(m.from, { react: { text: randomEmoji, key: m.key } }).catch(() => {});
-        }
-
-        if (m.isGroup && m.sender) incrementGroupMessage(m.from, m.sender);
-
-        // Antilink
-        if (this.antilink && m.isGroup && settings?.isWhitelist && settings?.antilink && !m.isAdmin && !m.isOwner) {
-          const match = m.body?.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/i);
-          if (match) {
-            const currentCode = await sock.groupInviteCode(m.from).catch(() => null);
-            if (match[1] !== currentCode && m.isBotAdmin) {
-              await sock.sendMessage(m.from, { delete: m.key });
-            }
-          }
-        }
-
-        // AFK Check (Return)
-        if (m.sender) {
-          const afkData = getAfk(m.sender, m.from);
-          if (afkData) {
-            deleteAfk(m.sender, m.from);
-            sock.sendMessage(
-              m.from,
-              {
-                text: `*AFK BERAKHIR*\n\n@${m.sender.split("@")[0]} telah kembali dari AFK setelah *${formatDuration(Date.now() - afkData.time)}*.\n*Alasan:* ${afkData.reason}`,
-                mentions: [m.sender],
-              },
-              { quoted: m }
-            );
-          }
-        }
-
-        // AFK Check (Mentioned)
-        const mentioned = [...new Set([...(m.mentionedJid || []), ...(m.quoted?.sender ? [m.quoted.sender] : [])])];
-        for (const jid of mentioned) {
-          const afkData = getAfk(jid, m.from);
-          if (afkData) {
-            sock.sendMessage(
-              m.from,
-              {
-                text: `*Jangan Ganggu dulu!*\n> @${jid.split("@")[0]} sedang AFK sejak *${formatDuration(Date.now() - afkData.time)}* lalu.\n*Alasan:* ${afkData.reason}`,
-                mentions: [jid],
-              },
-              { quoted: m }
-            );
-          }
-        }
-
-        // Plugin after hooks
-        for (const [name, plugin] of this.plugins.entries()) {
-          if (typeof plugin?.after === "function") {
-            try {
-              await plugin.after.call(this, m, { sock, handler: this });
-            } catch (e) {
-              this.log.error("AFTER_ERROR", `${name}: ${e.message}`);
-            }
-          }
-        }
-
-        // Plugin before hooks
-        let stopExecution = false;
-        for (const [name, plugin] of this.plugins.entries()) {
-          if (typeof plugin?.before === "function") {
-            try {
-              const res = await plugin.before.call(this, m, {
-                sock,
-                handler: this,
-                isOwner: m.isOwner,
-                isBotAdmin: m.isBotAdmin,
-                isAdmin: m.isAdmin,
-              });
-              if (res === true) {
-                stopExecution = true;
-                break;
-              }
-            } catch (e) {
-              this.log.error("BEFORE_ERROR", `${name}: ${e.message}`);
-            }
-          }
-        }
-        if (stopExecution) continue;
-
-        // Mode Check
-        if (!m.isOwner) {
-          if (this.mode === "self") continue;
-          if (this.mode === "group" && !m.isGroup) continue;
-          if (this.mode === "private" && m.isGroup) continue;
-          if (this.mode === "groupwl" && (!m.isGroup || !settings?.isWhitelist)) continue;
-          if (this.mode === "userwl" && !(await isUserWhitelisted(m.sender))) continue;
-        }
-
-        // Prefix & Command Parsing
-        const sortedPrefixes = [...this.prefix].sort((a, b) => b.length - a.length);
-        const usedPrefix = sortedPrefixes.find((p) => m.body?.startsWith(p));
-        if (usedPrefix === undefined) continue;
-
-        const bodyNoPrefix = m.body.slice(usedPrefix.length).trim();
-        const args = bodyNoPrefix.split(/ +/).filter(Boolean);
-        const cmdName = args.shift()?.toLowerCase() || "";
-        const plugin = this.aliases.get(cmdName);
-
-        if (plugin) {
-          if (!m.isOwner) {
-            const lastCmd = this.cooldowns.get(m.sender);
-            if (lastCmd && Date.now() - lastCmd < this.cooldownMs) continue;
-            this.cooldowns.set(m.sender, Date.now());
-          }
-
-          m.prefix = usedPrefix;
-          m.args = args;
-          m.query = args.join(" ");
-          this.log.cmd(m, plugin);
-
-          try {
-            await plugin.exec(m, {
-              sock,
-              handler: this,
-              command: cmdName,
-              args: m.args,
-              query: m.query,
-              text: m.query,
-              isAdmin: m.isAdmin,
-              isBotAdmin: m.isBotAdmin,
-              isOwner: m.isOwner,
-            });
-          } catch (e) {
-            this.log.error("EXEC_ERROR", e.message);
-          }
+      for (const rawMsg of upsert.messages || []) {
+        try {
+          await this._handleIncomingMessage(sock, rawMsg);
+        } catch (errMsg) {
+          this.log.error("MSG_UPSERT_ERR", errMsg?.message || String(errMsg));
         }
       }
     });
+  }
+
+  async _handleIncomingMessage(sock, rawMsg) {
+    // Antidelete check: protocol revocation (pesan ditarik)
+    const proto = rawMsg.message?.protocolMessage;
+    if (proto && (proto.type === 0 || proto.type === "REVOKE")) {
+      try {
+        const targetId = proto.key?.id;
+        const fromJid = rawMsg.key?.remoteJid;
+        if (targetId && fromJid?.endsWith("@g.us")) {
+          const settings = await getGroupSettings(fromJid);
+          if (settings?.antidelete) {
+            const deletedRaw = getRawMessageFromStoreById(targetId);
+            const deletedContent = deletedRaw?.message || getMessageFromStoreById(targetId);
+            if (deletedContent) {
+              const sender = deletedRaw?.key?.participant || deletedRaw?.participant || rawMsg.key?.participant || "";
+              const senderNum = sender.split("@")[0].replace(/[^0-9]/g, "");
+              const textContent =
+                deletedContent.conversation ||
+                deletedContent.extendedTextMessage?.text ||
+                deletedContent.imageMessage?.caption ||
+                deletedContent.videoMessage?.caption ||
+                "";
+
+              const headerMsg = [
+                "🗑️ *PESAN TERHAPUS TERDETEKSI*",
+                "> Pesan yang ditarik berhasil dipulihkan oleh sistem Anti-Delete.",
+                "",
+                `• *Pengirim:* @${senderNum || "Member"}`,
+                `• *Waktu:* ${new Date().toLocaleTimeString("id-ID")}`,
+              ];
+
+              if (textContent) {
+                headerMsg.push("", `• *Isi Pesan:*`, `> ${textContent}`);
+              }
+
+              await sock
+                .sendMessage(
+                  fromJid,
+                  {
+                    text: headerMsg.join("\n"),
+                    mentions: sender ? [sender] : [],
+                  },
+                  { quoted: rawMsg }
+                )
+                .catch(() => {});
+            }
+          }
+        }
+      } catch (errAntidelete) {
+        console.error("[ANTIDELETE HANDLER ERROR]", errAntidelete);
+      }
+    }
+
+    if (!rawMsg.message || rawMsg.message.protocolMessage) return;
+
+    const dedupKey = rawMsg.key?.id ? `${rawMsg.key.remoteJid || ""}:${rawMsg.key.id}` : "";
+    if (dedupKey) {
+      if (this.processedMsgs.has(dedupKey)) return;
+      this.processedMsgs.add(dedupKey);
+    }
+
+    const m = await serialize(sock, rawMsg);
+    if (!m) return;
+    this.log.universal(m);
+
+    const ownerNumbers = Array.isArray(config.ownerNumbers) ? config.ownerNumbers : [];
+    m.isOwner = ownerNumbers.includes(m.sender?.split("@")[0]) || m.fromMe;
+
+    const settings = m.isGroup ? await getGroupSettings(m.from) : null;
+
+    await runDefender(m, { sock, handler: this });
+
+    // Muted Member Check: hapus pesan otomatis & blokir seluruh akses bot
+    if (m.isGroup && !m.fromMe && !m.isOwner) {
+      const muteCandidates = [
+        normJid(m.sender),
+        normJid(rawMsg.key?.participant),
+        normJid(rawMsg.key?.participantAlt),
+      ].filter(Boolean);
+      if (isMemberMuted(m.from, muteCandidates)) {
+        if (m.isBotAdmin) {
+          await sock.sendMessage(m.from, { delete: m.key }).catch(() => {});
+        }
+        return;
+      }
+    }
+
+    // Auto Read
+    if (this.autoread && !m.fromMe && m.from !== "status@broadcast") {
+      await sock.readMessages([m.key]).catch(() => {});
+    }
+
+    // Auto React
+    if (this.autoreact && !m.fromMe && m.from !== "status@broadcast") {
+      const emojis = ["✨", "👍", "🔥", "❤️", "🤖", "⭐", "🎉", "👏"];
+      const randomEmoji = emojis[Math.floor(Math.random() * emojis.length)];
+      await sock.sendMessage(m.from, { react: { text: randomEmoji, key: m.key } }).catch(() => {});
+    }
+
+    if (m.isGroup && m.sender) incrementGroupMessage(m.from, m.sender);
+
+    // Antilink
+    if (this.antilink && m.isGroup && settings?.isWhitelist && settings?.antilink && !m.isAdmin && !m.isOwner) {
+      const match = m.body?.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/i);
+      if (match) {
+        const currentCode = await sock.groupInviteCode(m.from).catch(() => null);
+        if (match[1] !== currentCode && m.isBotAdmin) {
+          await sock.sendMessage(m.from, { delete: m.key }).catch(() => {});
+        }
+      }
+    }
+
+    // AFK Check (Return)
+    if (m.sender) {
+      const afkData = getAfk(m.sender, m.from);
+      if (afkData) {
+        deleteAfk(m.sender, m.from);
+        sock
+          .sendMessage(
+            m.from,
+            {
+              text: `*AFK BERAKHIR*\n\n@${m.sender.split("@")[0]} telah kembali dari AFK setelah *${formatDuration(Date.now() - afkData.time)}*.\n*Alasan:* ${afkData.reason}`,
+              mentions: [m.sender],
+            },
+            { quoted: m }
+          )
+          .catch(() => {});
+      }
+    }
+
+    // AFK Check (Mentioned)
+    const mentioned = [...new Set([...(m.mentionedJid || []), ...(m.quoted?.sender ? [m.quoted.sender] : [])])];
+    for (const jid of mentioned) {
+      const afkData = getAfk(jid, m.from);
+      if (afkData) {
+        sock
+          .sendMessage(
+            m.from,
+            {
+              text: `*Jangan Ganggu dulu!*\n> @${jid.split("@")[0]} sedang AFK sejak *${formatDuration(Date.now() - afkData.time)}* lalu.\n*Alasan:* ${afkData.reason}`,
+              mentions: [jid],
+            },
+            { quoted: m }
+          )
+          .catch(() => {});
+      }
+    }
+
+    // Plugin after hooks
+    for (const [name, plugin] of this.plugins.entries()) {
+      if (typeof plugin?.after === "function") {
+        try {
+          await plugin.after.call(this, m, { sock, handler: this });
+        } catch (e) {
+          this.log.error("AFTER_ERROR", `${name}: ${e.message}`);
+        }
+      }
+    }
+
+    // Plugin before hooks
+    let stopExecution = false;
+    for (const [name, plugin] of this.plugins.entries()) {
+      if (typeof plugin?.before === "function") {
+        try {
+          const res = await plugin.before.call(this, m, {
+            sock,
+            handler: this,
+            isOwner: m.isOwner,
+            isBotAdmin: m.isBotAdmin,
+            isAdmin: m.isAdmin,
+          });
+          if (res === true) {
+            stopExecution = true;
+            break;
+          }
+        } catch (e) {
+          this.log.error("BEFORE_ERROR", `${name}: ${e.message}`);
+        }
+      }
+    }
+    if (stopExecution) return;
+
+    // Mode Check
+    if (!m.isOwner) {
+      if (this.mode === "self") return;
+      if (this.mode === "group" && !m.isGroup) return;
+      if (this.mode === "private" && m.isGroup) return;
+      if (this.mode === "groupwl" && (!m.isGroup || !settings?.isWhitelist)) return;
+      if (this.mode === "userwl" && !(await isUserWhitelisted(m.sender))) return;
+    }
+
+    // Prefix & Command Parsing
+    const sortedPrefixes = [...this.prefix].sort((a, b) => b.length - a.length);
+    const usedPrefix = sortedPrefixes.find((p) => m.body?.startsWith(p));
+    if (usedPrefix === undefined) return;
+
+    const bodyNoPrefix = m.body.slice(usedPrefix.length).trim();
+    const args = bodyNoPrefix.split(/ +/).filter(Boolean);
+    const cmdName = args.shift()?.toLowerCase() || "";
+    const plugin = this.aliases.get(cmdName);
+
+    if (plugin) {
+      if (!m.isOwner) {
+        const lastCmd = this.cooldowns.get(m.sender);
+        if (lastCmd && Date.now() - lastCmd < this.cooldownMs) return;
+        this.cooldowns.set(m.sender, Date.now());
+      }
+
+      m.prefix = usedPrefix;
+      m.args = args;
+      m.query = args.join(" ");
+      this.log.cmd(m, plugin);
+
+      // Jalankan eksekusi command secara async non-blocking agar command lambat tidak menahan pesan lain di antrean
+      void (async () => {
+        try {
+          await plugin.exec(m, {
+            sock,
+            handler: this,
+            command: cmdName,
+            args: m.args,
+            query: m.query,
+            text: m.query,
+            isAdmin: m.isAdmin,
+            isBotAdmin: m.isBotAdmin,
+            isOwner: m.isOwner,
+          });
+        } catch (e) {
+          this.log.error("EXEC_ERROR", e?.message || String(e));
+        }
+      })();
+    }
   }
 }

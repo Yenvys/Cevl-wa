@@ -191,7 +191,10 @@ export async function serialize(sock, m) {
     let metadata = cached && Date.now() - cached._cachedAt < GROUP_CACHE_TTL ? cached : null;
 
     if (!metadata) {
-      metadata = await sock.groupMetadata(m.from).catch(() => null);
+      metadata = await Promise.race([
+        sock.groupMetadata(m.from).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), 8000)),
+      ]);
       if (metadata) {
         metadata._cachedAt = Date.now();
         groupCache.set(m.from, metadata);

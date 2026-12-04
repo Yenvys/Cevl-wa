@@ -15,8 +15,10 @@ if (!fs.existsSync(groupAlertFile)) {
 }
 
 let isLoopRunning = false;
+let activeAlertSock = null;
 
 export function listenAlertSchedule(sock) {
+  if (sock) activeAlertSock = sock;
   if (isLoopRunning) return;
   isLoopRunning = true;
 
@@ -24,6 +26,7 @@ export function listenAlertSchedule(sock) {
     "0 8,14,20 * * *",
     async () => {
       try {
+        if (!activeAlertSock?.ws?.isOpen) return;
         if (!fs.existsSync(prFile)) return;
         const daftarPR = JSON.parse(fs.readFileSync(prFile, "utf-8"));
         const daftarGrup = JSON.parse(fs.readFileSync(groupAlertFile, "utf-8"));
@@ -38,7 +41,7 @@ export function listenAlertSchedule(sock) {
         teks += "_Harap segera menyelesaikan tugas._";
 
         for (const idGrup of daftarGrup) {
-          await sock.sendMessage(idGrup, { text: teks }).catch(() => {});
+          await activeAlertSock.sendMessage(idGrup, { text: teks }).catch(() => {});
         }
       } catch (err) {
         console.error("Alert PR Error:", err.message);
