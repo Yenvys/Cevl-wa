@@ -70,6 +70,9 @@ export class Handler {
     if (process.env.NODE_ENV === "production") return;
 
     chokidar.watch(this.pluginDir, { ignoreInitial: true }).on("all", (event, loc) => {
+      if (this._suspendPluginWatcher || (this._suspendPluginWatcherUntil && Date.now() < this._suspendPluginWatcherUntil)) {
+        return;
+      }
       if ((event === "add" || event === "change") && loc.endsWith(".js")) {
         this.log.info(`Plugin Updated: ${path.basename(loc)}`);
         this._loadPlugin(loc);
@@ -86,13 +89,22 @@ export class Handler {
   }
 
   _unloadPlugin(loc) {
+    let removed = false;
     for (const [key, oldPlugin] of this.plugins.entries()) {
       if (oldPlugin?._loc === loc) {
-        for (const [alias, aliasedPlugin] of this.aliases.entries()) {
-          if (aliasedPlugin === oldPlugin) this.aliases.delete(alias);
-        }
         this.plugins.delete(key);
+        removed = true;
       }
+    }
+    if (removed) this._rebuildAliases();
+  }
+
+  _rebuildAliases() {
+    this.aliases.clear();
+    for (const plugin of this.plugins.values()) {
+      if (!plugin?.cmd) continue;
+      const cmds = Array.isArray(plugin.cmd) ? plugin.cmd : [plugin.cmd];
+      cmds.forEach((alias) => this.aliases.set(String(alias).toLowerCase(), plugin));
     }
   }
 

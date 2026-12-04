@@ -11,7 +11,7 @@ import { deleteConversation, ensureConfigReady, sendClaudeCompletion } from "../
 const execFileAsync = util.promisify(execFile);
 const WORKSPACE_DIR = process.cwd();
 const AGENT_CONFIG_PATH = DATA_PATHS.agentConfig;
-const MAX_STEPS = 10;
+const MAX_STEPS = 14;
 
 const BLOCKED_TOP_NAMES = new Set(["data", ".git", "node_modules"]);
 const WRITABLE_PLUGIN_RE = /^plugins\/(?!owner\/)[a-z0-9_-]+\/[a-z0-9_.-]+\.js$/i;
@@ -93,6 +93,14 @@ function walkReadableFiles(dirRel = ".", depth = 0, out = []) {
   const check = resolveScopedPath(dirRel, "list");
   if (!check.ok || !fs.existsSync(check.abs)) return out;
 
+  const stat = fs.statSync(check.abs);
+  if (stat.isFile()) {
+    const readCheck = resolveScopedPath(dirRel, "read");
+    if (readCheck.ok) out.push(readCheck.rel);
+    return out;
+  }
+  if (!stat.isDirectory()) return out;
+
   const entries = fs.readdirSync(check.abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     if (out.length >= 200) break;
@@ -127,11 +135,13 @@ function buildSystemInstruction() {
     "- `main.js`, `src/`, `package.json`, `scripts/`, dan `plugins/owner/` bersifat READ-ONLY (boleh `read_file`, `list_files`, `search_code`, DILARANG `write_file`/`edit_file`/`delete_file`).\n" +
     "- Kamu HANYA boleh membuat/mengedit/menghapus file di `plugins/<kategori>/<nama>.js` (kecuali `plugins/owner/`).\n\n" +
     "KONVENSI PLUGIN BOT INI:\n" +
-    "- ESM (`import ... from \"../../src/...\"`), export default `{ cmd: [\"...\"], category: \"...\", desc: \"...\", exec: async (m, { sock, args, query, text, command, isOwner, isAdmin }) => { ... } }` (atau array of plugin objects).\n" +
+    "- ESM (`import ... from \"../../src/...\"`), export default `{ cmd: [\"...\"], category: \"...\", desc: \"...\", exec: async (m, { sock, args, query, text, command, isOwner, isAdmin, isBotAdmin }) => { ... } }` (atau array of plugin objects).\n" +
     "- Gunakan helper yang sudah ada seperti `res` (`../../src/response.js`), `db` (`../../src/database.js`), `getMedia` (`../../src/helper.js`), `getQuotedText`/`getInputText` (`../../src/utils.js`).\n" +
+    "- Method Baileys grup yang umum: `sock.groupInviteCode(m.from)`, `sock.groupRevokeInvite(m.from)`, `sock.groupSettingUpdate(m.from, ...)`, `sock.groupParticipantsUpdate(m.from, [...], action)`, `sock.groupMetadata(m.from)`. Jangan mengarang nama method `sock.*` tanpa mengecek di `plugins/` atau `src/` via `search_code`/`read_file`.\n" +
+    "- Pastikan nama `cmd` dan semua aliasnya BELUM dipakai plugin lain (cek dulu via `search_code`).\n" +
     "- Jangan pakai placeholder/TODO; tulis kode lengkap yang langsung jalan, cek syntax/alias duplikat dengan `run_check` sebelum `done`.\n\n" +
     "PROTOKOL OUTPUT (WAJIB):\n" +
-    "Balas HANYA 1 objek JSON valid tanpa teks lain di luar JSON. Pilih salah satu tool:\n" +
+    "Balas HANYA 1 objek JSON valid tanpa teks lain di luar JSON (`dir` untuk `list_files` harus folder, `path` untuk `read_file` harus file). Pilih salah satu tool:\n" +
     `1. {"tool":"list_files","dir":"plugins"}\n` +
     `2. {"tool":"search_code","pattern":"res\\\\.format","dir":"plugins"}\n` +
     `3. {"tool":"read_file","path":"plugins/tools/assistant.js","start":1,"end":120}\n` +
@@ -144,15 +154,54 @@ function buildSystemInstruction() {
   );
 }
 
+function extractBalancedJsonObjects(text) {
+  const results = [];
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  let start = -1;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && inString) {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}" && depth > 0) {
+      depth--;
+      if (depth === 0 && start !== -1) {
+        results.push(text.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+  return results;
+}
+
 function parseAgentAction(rawText) {
   const txt = String(rawText || "").trim();
-  const candidates = [txt];
-  const fenceMatch = txt.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenceMatch?.[1]) candidates.unshift(fenceMatch[1].trim());
-  const firstBrace = txt.indexOf("{");
-  const lastBrace = txt.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
-    candidates.push(txt.slice(firstBrace, lastBrace + 1));
+  if (!txt) return null;
+
+  const candidates = [];
+  for (const match of txt.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    if (match[1]?.trim()) candidates.push(match[1].trim());
+  }
+  candidates.push(txt);
+  for (const block of extractBalancedJsonObjects(txt)) {
+    candidates.push(block);
   }
 
   for (const cand of candidates) {
@@ -162,6 +211,13 @@ function parseAgentAction(rawText) {
     } catch { }
   }
   return null;
+}
+
+function looksLikeTruncatedJson(rawText) {
+  const txt = String(rawText || "").trim();
+  const opens = (txt.match(/\{/g) || []).length;
+  const closes = (txt.match(/\}/g) || []).length;
+  return opens > closes && /"tool"\s*:/.test(txt);
 }
 
 async function runCiCheck() {
@@ -212,110 +268,129 @@ async function syncLoadedPlugins(handler, backups) {
 }
 
 async function executeAgentTool(action, backups) {
-  const tool = action.tool;
+  try {
+    const tool = action.tool;
 
-  if (tool === "list_files") {
-    const dir = action.dir || ".";
-    const check = resolveScopedPath(dir, "list");
-    if (!check.ok) return { error: check.reason };
-    const files = walkReadableFiles(check.rel);
-    return { files: files.slice(0, 120), total: files.length };
-  }
-
-  if (tool === "search_code") {
-    const patternStr = String(action.pattern || "").trim();
-    if (!patternStr || patternStr.length > 120) return { error: "Pattern kosong atau terlalu panjang." };
-    const dir = action.dir || ".";
-    const check = resolveScopedPath(dir, "search");
-    if (!check.ok) return { error: check.reason };
-
-    let regex;
-    try {
-      regex = new RegExp(patternStr, "i");
-    } catch (e) {
-      return { error: `Regex invalid: ${e.message}` };
+    if (tool === "list_files") {
+      const dir = action.dir || ".";
+      const check = resolveScopedPath(dir, "list");
+      if (!check.ok) return { error: check.reason };
+      if (!fs.existsSync(check.abs)) return { error: `Direktori tidak ditemukan: ${check.rel}` };
+      if (!fs.statSync(check.abs).isDirectory()) {
+        return { error: `"${check.rel}" adalah file, bukan direktori. Gunakan read_file untuk membacanya.` };
+      }
+      const files = walkReadableFiles(check.rel);
+      return { files: files.slice(0, 120), total: files.length };
     }
 
-    const hits = [];
-    for (const rel of walkReadableFiles(check.rel)) {
-      if (!/\.(?:js|mjs|json|yml)$/i.test(rel)) continue;
-      const full = path.join(WORKSPACE_DIR, rel);
+    if (tool === "search_code") {
+      const patternStr = String(action.pattern || "").trim();
+      if (!patternStr || patternStr.length > 120) return { error: "Pattern kosong atau terlalu panjang." };
+      const dir = action.dir || ".";
+      const check = resolveScopedPath(dir, "search");
+      if (!check.ok) return { error: check.reason };
+      if (!fs.existsSync(check.abs)) return { error: `Target tidak ditemukan: ${check.rel}` };
+
+      let regex;
       try {
-        const lines = fs.readFileSync(full, "utf-8").split(/\r?\n/);
-        for (let i = 0; i < lines.length; i++) {
-          if (regex.test(lines[i])) {
-            hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 140)}`);
-            if (hits.length >= 25) return { hits, truncated: true };
+        regex = new RegExp(patternStr, "i");
+      } catch (e) {
+        return { error: `Regex invalid: ${e.message}` };
+      }
+
+      const hits = [];
+      for (const rel of walkReadableFiles(check.rel)) {
+        if (!/\.(?:js|mjs|json|yml)$/i.test(rel)) continue;
+        const full = path.join(WORKSPACE_DIR, rel);
+        try {
+          const lines = fs.readFileSync(full, "utf-8").split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            if (regex.test(lines[i])) {
+              hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 140)}`);
+              if (hits.length >= 25) return { hits, truncated: true };
+            }
           }
-        }
-      } catch { }
-    }
-    return { hits };
-  }
-
-  if (tool === "read_file") {
-    const check = resolveScopedPath(action.path, "read");
-    if (!check.ok) return { error: check.reason };
-    if (!fs.existsSync(check.abs)) return { error: `File tidak ditemukan: ${check.rel}` };
-    const lines = fs.readFileSync(check.abs, "utf-8").split(/\r?\n/);
-    const start = Math.max(1, Number(action.start) || 1);
-    const end = Math.min(lines.length, Math.max(start, Number(action.end) || start + 159));
-    const clampedEnd = Math.min(end, start + 199);
-    const numbered = lines
-      .slice(start - 1, clampedEnd)
-      .map((l, idx) => `${start + idx}: ${l}`)
-      .join("\n");
-    return { path: check.rel, totalLines: lines.length, start, end: clampedEnd, content: numbered };
-  }
-
-  if (tool === "write_file") {
-    const check = resolveScopedPath(action.path, "write");
-    if (!check.ok) return { error: check.reason };
-    if (typeof action.content !== "string" || !action.content.trim()) {
-      return { error: "content tidak boleh kosong." };
-    }
-    recordBackup(backups, check.abs, check.rel);
-    fs.mkdirSync(path.dirname(check.abs), { recursive: true });
-    fs.writeFileSync(check.abs, action.content, "utf-8");
-    return { ok: true, wrote: check.rel, dirty: true };
-  }
-
-  if (tool === "edit_file") {
-    const check = resolveScopedPath(action.path, "write");
-    if (!check.ok) return { error: check.reason };
-    if (!fs.existsSync(check.abs)) return { error: `File tidak ditemukan: ${check.rel}` };
-    const target = String(action.target || "");
-    const replacement = String(action.replacement ?? "");
-    if (!target) return { error: "target tidak boleh kosong." };
-
-    const raw = fs.readFileSync(check.abs, "utf-8");
-    const firstIdx = raw.indexOf(target);
-    if (firstIdx === -1) return { error: "target tidak ditemukan persis di dalam file." };
-    if (raw.indexOf(target, firstIdx + 1) !== -1) {
-      return { error: "target muncul lebih dari satu kali; perjelas teks target agar unik." };
+        } catch { }
+      }
+      return { hits };
     }
 
-    recordBackup(backups, check.abs, check.rel);
-    const updated = raw.slice(0, firstIdx) + replacement + raw.slice(firstIdx + target.length);
-    fs.writeFileSync(check.abs, updated, "utf-8");
-    return { ok: true, edited: check.rel, dirty: true };
-  }
+    if (tool === "read_file") {
+      const check = resolveScopedPath(action.path, "read");
+      if (!check.ok) return { error: check.reason };
+      if (!fs.existsSync(check.abs)) return { error: `File tidak ditemukan: ${check.rel}` };
+      if (!fs.statSync(check.abs).isFile()) {
+        return { error: `"${check.rel}" bukan file (direktori). Gunakan list_files.` };
+      }
+      const lines = fs.readFileSync(check.abs, "utf-8").split(/\r?\n/);
+      const start = Math.max(1, Number(action.start) || 1);
+      const end = Math.min(lines.length, Math.max(start, Number(action.end) || start + 159));
+      const clampedEnd = Math.min(end, start + 199);
+      const numbered = lines
+        .slice(start - 1, clampedEnd)
+        .map((l, idx) => `${start + idx}: ${l}`)
+        .join("\n");
+      return { path: check.rel, totalLines: lines.length, start, end: clampedEnd, content: numbered };
+    }
 
-  if (tool === "delete_file") {
-    const check = resolveScopedPath(action.path, "write");
-    if (!check.ok) return { error: check.reason };
-    if (!fs.existsSync(check.abs)) return { error: `File tidak ditemukan: ${check.rel}` };
-    recordBackup(backups, check.abs, check.rel);
-    fs.unlinkSync(check.abs);
-    return { ok: true, deleted: check.rel, dirty: true };
-  }
+    if (tool === "write_file") {
+      const check = resolveScopedPath(action.path, "write");
+      if (!check.ok) return { error: check.reason };
+      if (typeof action.content !== "string" || !action.content.trim()) {
+        return { error: "content tidak boleh kosong." };
+      }
+      if (fs.existsSync(check.abs) && fs.statSync(check.abs).isDirectory()) {
+        return { error: `"${check.rel}" adalah direktori.` };
+      }
+      recordBackup(backups, check.abs, check.rel);
+      fs.mkdirSync(path.dirname(check.abs), { recursive: true });
+      fs.writeFileSync(check.abs, action.content, "utf-8");
+      return { ok: true, wrote: check.rel, dirty: true };
+    }
 
-  if (tool === "run_check") {
-    const checkRes = await runCiCheck();
-    return { ok: checkRes.ok, output: checkRes.output.slice(-1500), checked: true };
-  }
+    if (tool === "edit_file") {
+      const check = resolveScopedPath(action.path, "write");
+      if (!check.ok) return { error: check.reason };
+      if (!fs.existsSync(check.abs) || !fs.statSync(check.abs).isFile()) {
+        return { error: `File tidak ditemukan: ${check.rel}` };
+      }
+      const target = String(action.target || "");
+      const replacement = String(action.replacement ?? "");
+      if (!target) return { error: "target tidak boleh kosong." };
 
-  return { error: `Tool "${tool}" tidak dikenal.` };
+      const raw = fs.readFileSync(check.abs, "utf-8");
+      const firstIdx = raw.indexOf(target);
+      if (firstIdx === -1) return { error: "target tidak ditemukan persis di dalam file." };
+      if (raw.indexOf(target, firstIdx + 1) !== -1) {
+        return { error: "target muncul lebih dari satu kali; perjelas teks target agar unik." };
+      }
+
+      recordBackup(backups, check.abs, check.rel);
+      const updated = raw.slice(0, firstIdx) + replacement + raw.slice(firstIdx + target.length);
+      fs.writeFileSync(check.abs, updated, "utf-8");
+      return { ok: true, edited: check.rel, dirty: true };
+    }
+
+    if (tool === "delete_file") {
+      const check = resolveScopedPath(action.path, "write");
+      if (!check.ok) return { error: check.reason };
+      if (!fs.existsSync(check.abs) || !fs.statSync(check.abs).isFile()) {
+        return { error: `File tidak ditemukan: ${check.rel}` };
+      }
+      recordBackup(backups, check.abs, check.rel);
+      fs.unlinkSync(check.abs);
+      return { ok: true, deleted: check.rel, dirty: true };
+    }
+
+    if (tool === "run_check") {
+      const checkRes = await runCiCheck();
+      return { ok: checkRes.ok, output: checkRes.output.slice(-1500), checked: true };
+    }
+
+    return { error: `Tool "${tool}" tidak dikenal.` };
+  } catch (err) {
+    return { error: err?.message || String(err) };
+  }
 }
 
 function createModelSession(engine, { thinking = false } = {}) {
@@ -447,6 +522,7 @@ export default {
     };
 
     try {
+      if (handler) handler._suspendPluginWatcher = true;
       modelSession = createModelSession(engine, { thinking });
       await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
       waitMsg = await m.reply(`_Agent (${modelSession.name}) mulai menganalisis struktur bot..._`);
@@ -459,15 +535,23 @@ export default {
       let dirtySinceLastCheck = false;
       let passedCheck = true;
       let doneResult = null;
+      let consecutiveParseErrors = 0;
 
       for (let step = 1; step <= MAX_STEPS; step++) {
         const rawReply = await modelSession.send(promptForTurn);
         const action = parseAgentAction(rawReply);
 
         if (!action) {
-          promptForTurn = "Format salah. Balas HANYA 1 objek JSON valid sesuai daftar tool tanpa teks tambahan.";
+          consecutiveParseErrors++;
+          if (consecutiveParseErrors >= 3) {
+            throw new Error("Agent berulang kali gagal menghasilkan format JSON tool yang valid.");
+          }
+          promptForTurn = looksLikeTruncatedJson(rawReply)
+            ? "JSON kamu terpotong sebelum selesai. Jika menulis file panjang, tulis kerangka ringkas dulu via write_file lalu lengkapi dengan edit_file. Balas HANYA 1 JSON valid."
+            : "Format salah. Balas HANYA 1 objek JSON valid sesuai daftar tool tanpa teks tambahan.";
           continue;
         }
+        consecutiveParseErrors = 0;
 
         if (action.tool === "done") {
           if (dirtySinceLastCheck) {
@@ -516,6 +600,7 @@ export default {
         doneResult = { summary: "Selesai diproses sesuai batas langkah.", commands: [] };
       }
 
+      if (handler) handler._suspendPluginWatcherUntil = Date.now() + 1500;
       await syncLoadedPlugins(handler, backups);
 
       const touched = Array.from(backups.keys());
@@ -545,7 +630,10 @@ export default {
       await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     } catch (err) {
       console.error("[AGENT_ERR]", err);
-      if (backups.size) rollbackBackups(backups);
+      if (backups.size) {
+        if (handler) handler._suspendPluginWatcherUntil = Date.now() + 1500;
+        rollbackBackups(backups);
+      }
       await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
       const rawErr = err?.message || String(err);
       const errMsg =
@@ -559,6 +647,10 @@ export default {
         await m.reply(errText);
       }
     } finally {
+      if (handler) {
+        handler._suspendPluginWatcher = false;
+        handler._suspendPluginWatcherUntil = Date.now() + 1000;
+      }
       isRunning = false;
       currentTaskDesc = "";
       if (modelSession) await modelSession.cleanup().catch(() => { });
