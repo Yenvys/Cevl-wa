@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 import { res } from "../../src/response.js";
+import DATA_PATHS from "../../src/paths.js";
 
 const execFileAsync = util.promisify(execFile);
 const WORKSPACE_DIR = process.cwd();
-const GITHUB_TOKEN_PATH = path.join(WORKSPACE_DIR, "data", "github_token.txt");
+const GITHUB_TOKEN_PATH = DATA_PATHS.githubToken;
 
 function readGithubToken() {
   if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN.trim();
@@ -144,7 +145,7 @@ export default {
         }
         saveGithubToken(rest);
         await m.react("✅");
-        return m.reply(res.success("Token GitHub disimpan ke `data/github_token.txt`."));
+        return m.reply(res.success("Token GitHub disimpan ke `data/config/github_token.txt`."));
       }
 
       if (sub === "status" || sub === "st") {

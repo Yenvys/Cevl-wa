@@ -1,6 +1,7 @@
 import db from "../database.js";
 import fs from "node:fs";
 import path from "node:path";
+import { DATA_ROOT, STORAGE_DIR } from "../paths.js";
 
 // Inisialisasi tabel rpg_users di SQLite
 db.exec(`
@@ -36,8 +37,9 @@ const stmts = {
 
 // Migrasi otomatis data lama dari rpg_db.json jika ada
 try {
-  const oldDbPath = path.join(process.cwd(), "data", "rpg_db.json");
-  if (fs.existsSync(oldDbPath)) {
+  const candidates = [path.join(DATA_ROOT, "rpg_db.json"), path.join(STORAGE_DIR, "rpg_db.json")];
+  const oldDbPath = candidates.find((p) => fs.existsSync(p));
+  if (oldDbPath) {
     const raw = fs.readFileSync(oldDbPath, "utf-8");
     const list = JSON.parse(raw);
     if (Array.isArray(list) && list.length > 0) {

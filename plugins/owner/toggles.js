@@ -2,10 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { res } from "../../src/response.js";
 import { getDefenseConfig } from "../../src/defender.js";
+import DATA_PATHS from "../../src/paths.js";
 
-const defenseFile = path.join(process.cwd(), "data", "defense.json");
+const defenseFile = DATA_PATHS.defenseFile;
 
 function saveDefenseConfig(cfg) {
+  fs.mkdirSync(path.dirname(defenseFile), { recursive: true });
   fs.writeFileSync(defenseFile, JSON.stringify(cfg, null, 2));
 }
 

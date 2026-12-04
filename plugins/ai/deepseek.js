@@ -225,7 +225,7 @@ export default {
         deepseek.saveToken(tokenVal);
         sessions.clear();
         await m.react("✅");
-        return m.reply(res.success("Token DeepSeek berhasil disimpan ke `data/deepseek_token.txt` dan siap digunakan."));
+        return m.reply(res.success("Token DeepSeek berhasil disimpan ke `data/config/deepseek_token.txt` dan siap digunakan."));
       } catch (e) {
         return m.reply(res.error(`Gagal menyimpan token: ${e.message}`));
       }

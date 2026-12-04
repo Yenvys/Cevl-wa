@@ -17,10 +17,11 @@ import {
   saveNote,
 } from "../../src/database.js";
 import { getQuotedText, normJid, Tools } from "../../src/utils.js";
+import DATA_PATHS from "../../src/paths.js";
 
 const WIB_OFFSET_MS = 7 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
-const NOTES_MEDIA_DIR = path.join(process.cwd(), "data", "notes_media");
+const NOTES_MEDIA_DIR = DATA_PATHS.notesMediaDir;
 const DURATION_MULTIPLIERS = {
   s: 1000,
   dtk: 1000,

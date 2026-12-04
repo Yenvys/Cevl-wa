@@ -4,6 +4,7 @@ import vm from "node:vm";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import DATA_PATHS from "../paths.js";
 
 export const headers = {
   "x-client-platform": "android",
@@ -21,7 +22,7 @@ export const headers = {
   "accept-encoding": "gzip",
 };
 
-const DATA_TOKEN_PATH = path.join(process.cwd(), "data", "deepseek_token.txt");
+const DATA_TOKEN_PATH = DATA_PATHS.deepseekToken;
 const ROOT_TOKEN_PATH = path.join(process.cwd(), "token.txt");
 
 let workerCache = null;

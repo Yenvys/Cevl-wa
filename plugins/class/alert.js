@@ -2,9 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import cron from "node-cron";
 import { res } from "../../src/response.js";
+import DATA_PATHS from "../../src/paths.js";
 
-const prFile = path.join(process.cwd(), "data", "tugas", "pr_list.json");
-const groupAlertFile = path.join(process.cwd(), "data", "tugas", "group_alerts.json");
+const prFile = DATA_PATHS.prFile;
+const groupAlertFile = DATA_PATHS.groupAlertFile;
 
 if (!fs.existsSync(path.dirname(groupAlertFile))) {
   fs.mkdirSync(path.dirname(groupAlertFile), { recursive: true });

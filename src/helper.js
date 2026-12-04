@@ -17,10 +17,11 @@ import { tmpdir } from "node:os";
 import fetch from "node-fetch";
 import { execFile } from "node:child_process";
 import config from "./config.js";
+import DATA_PATHS from "./paths.js";
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
-const customTemp = path.join(process.cwd(), "data", "tmp");
+const customTemp = DATA_PATHS.tmpDir;
 if (!fs.existsSync(customTemp)) fs.mkdirSync(customTemp, { recursive: true });
 
 export const groupCache = new Map();

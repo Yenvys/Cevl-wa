@@ -1,9 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
 import os from "node:os";
 import net from "node:net";
 import { performance } from "node:perf_hooks";
-import { prepareWAMessageMedia } from "baileys";
 
 const getGreeting = () => {
   const hour = parseInt(
@@ -105,7 +102,7 @@ const menu = {
     const unique = Array.from(new Set(handler.plugins.values())).filter((p) => p.cmd);
     const catMap = groupPluginsByCategory(unique);
 
-    let menuText = `> MODE : ${handler.mode.toUpperCase()}\n> PREFIX : | ${displayPrefix} |\n> TOTAL : ${unique.length} Commands\n${readMore}\n`;
+    let menuText = `*♯ Cevl Menu*\n_${getGreeting()}_\n\n> MODE : ${handler.mode.toUpperCase()}\n> PREFIX : | ${displayPrefix} |\n> TOTAL : ${unique.length} Commands\n${readMore}\n`;
     for (const cat of Object.keys(catMap).sort()) {
       menuText += `\n*♯ ${prefix ? `${prefix}menu` : "menu"} ${cat.toLowerCase()}*\n`;
       const sorted = catMap[cat].sort((a, b) => (Array.isArray(a.cmd) ? a.cmd[0] : a.cmd).localeCompare(Array.isArray(b.cmd) ? b.cmd[0] : b.cmd));
@@ -115,65 +112,8 @@ const menu = {
       }
     }
 
-    let thumbSource;
-    try {
-      thumbSource = fs.readFileSync(path.join(process.cwd(), "thumb.jpg"));
-    } catch {
-      thumbSource = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
-    }
-
-    let media;
-    try {
-      media = await prepareWAMessageMedia({ image: thumbSource }, { upload: sock.waUploadToServer });
-    } catch {
-      media = { imageMessage: null };
-    }
-
-    const interactivePayload = {
-      interactiveMessage: {
-        header: {
-          title: `*♯ MAIN MENU*`,
-          subtitle: getGreeting(),
-          hasMediaAttachment: !!media?.imageMessage,
-          ...(media?.imageMessage ? { imageMessage: media.imageMessage } : {}),
-        },
-        body: { text: menuText.trim() },
-        footer: { text: `Gunakan ${prefix ? `${prefix}menu` : "menu"} <command> untuk detail` },
-        contextInfo: {
-          mentionedJid: [m.sender],
-          forwardedNewsletterMessageInfo: {
-            newsletterJid: "120363401731165846@newsletter",
-            serverMessageId: 142,
-            newsletterName: "Cevl",
-          },
-        },
-        nativeFlowMessage: {
-          buttons: [
-            {
-              name: "cta_url",
-              buttonParamsJson: JSON.stringify({
-                display_text: "Channel",
-                url: "https://whatsapp.com/channel/0029Vb6O1mk6GcGKNYa8yC3J",
-                merchant_url: "https://whatsapp.com/channel/0029Vb6O1mk6GcGKNYa8yC3J",
-              }),
-            },
-          ],
-        },
-      },
-    };
-
-    const isGroup = m.from.endsWith("@g.us");
-    const additionalNodes = [
-      {
-        tag: "biz",
-        attrs: {},
-        content: [{ tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }] }],
-      },
-      ...(!isGroup ? [{ tag: "bot", attrs: { biz_bot: "1" } }] : []),
-    ];
-
-    const msgId = sock.generateMessageID?.() || `YENVY_BTN_${Math.random().toString(36).slice(2).toUpperCase()}`;
-    await sock.relayMessage(m.from, interactivePayload, { messageId: msgId, additionalNodes });
+    menuText += `\n_Tip: Gunakan ${prefix ? `${prefix}menu` : "menu"} <command> untuk detail command._`;
+    await m.reply(menuText.trim());
   },
 };
 

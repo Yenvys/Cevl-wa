@@ -15,6 +15,7 @@ import {
 } from "./database.js";
 import { serialize } from "./serialize.js";
 import { config } from "./config.js";
+import DATA_PATHS from "./paths.js";
 import { groupCache, saveViewOnceMessage, getRawMessageFromStoreById, getMessageFromStoreById } from "./helper.js";
 import { runDefender } from "./defender.js";
 import { normJid } from "./utils.js";
@@ -77,7 +78,7 @@ export class Handler {
       }
     });
 
-    const settingsPath = path.join(process.cwd(), "data", "settings.json");
+    const settingsPath = DATA_PATHS.settingsFile;
     chokidar.watch(settingsPath).on("change", () => {
       this.log.info("settings.json updated manually! Reloading settings...");
       this.initGlobalSettings();
@@ -128,8 +129,9 @@ export class Handler {
   }
 
   async initGlobalSettings() {
-    const settingsPath = path.join(process.cwd(), "data", "settings.json");
+    const settingsPath = DATA_PATHS.settingsFile;
     if (!fs.existsSync(settingsPath)) {
+      fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
       fs.writeFileSync(settingsPath, JSON.stringify({ mode: config.mode, prefix: config.prefix }, null, 2));
     }
 
@@ -154,7 +156,7 @@ export class Handler {
   }
 
   async _saveSettings() {
-    const settingsPath = path.join(process.cwd(), "data", "settings.json");
+    const settingsPath = DATA_PATHS.settingsFile;
     try {
       const current = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, "utf-8")) : {};
       const data = {

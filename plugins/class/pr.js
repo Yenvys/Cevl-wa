@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { res } from "../../src/response.js";
+import DATA_PATHS from "../../src/paths.js";
 
-const prFile = path.join(process.cwd(), "data", "tugas", "pr_list.json");
+const prFile = DATA_PATHS.prFile;
 if (!fs.existsSync(path.dirname(prFile))) fs.mkdirSync(path.dirname(prFile), { recursive: true });
 if (!fs.existsSync(prFile)) fs.writeFileSync(prFile, "[]");
 

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
+import DATA_PATHS from "../paths.js";
 
 const BASE_URL = "https://music.youtube.com";
 const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
@@ -44,7 +45,7 @@ export function parseCookies(input = null) {
   }
 
   const candidates = [
-    path.join(process.cwd(), "data", "ytmusic.txt"),
+    DATA_PATHS.ytMusicCookies,
     path.join(process.cwd(), "ytmusic.txt"),
     path.join(process.cwd(), "ytcook.txt"),
   ];

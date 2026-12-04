@@ -14,11 +14,12 @@ import { config } from "../../src/config.js";
 import { audioStickerCache, ensureAudioStickerPatched, getRawMessageFromStoreById, store } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import { getInputText } from "../../src/utils.js";
+import DATA_PATHS from "../../src/paths.js";
 
-const SETTINGS_FILE = path.join(process.cwd(), "data", "broadcast_gc.json");
+const SETTINGS_FILE = DATA_PATHS.broadcastSettings;
 const DEFAULT_NEWSLETTER_JID = "120363401731165846@newsletter";
-const STICKER_WEBP_PATH = path.join(process.cwd(), "data", "rc-sticker.webp");
-const DB_PATH = path.join(process.cwd(), "data", "rc-sticker.json");
+const STICKER_WEBP_PATH = DATA_PATHS.rcStickerWebp;
+const DB_PATH = DATA_PATHS.rcStickerJson;
 
 let cachedStickerMessage = null;
 let cachedStickerTime = 0;

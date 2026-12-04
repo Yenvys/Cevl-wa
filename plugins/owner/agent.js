@@ -4,12 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 import { res } from "../../src/response.js";
+import DATA_PATHS from "../../src/paths.js";
 import deepseek from "../../src/scrape/deepseek.js";
 import { deleteConversation, ensureConfigReady, sendClaudeCompletion } from "../../src/scrape/claude.js";
 
 const execFileAsync = util.promisify(execFile);
 const WORKSPACE_DIR = process.cwd();
-const AGENT_CONFIG_PATH = path.join(WORKSPACE_DIR, "data", "agent_config.json");
+const AGENT_CONFIG_PATH = DATA_PATHS.agentConfig;
 const MAX_STEPS = 10;
 
 const BLOCKED_TOP_NAMES = new Set(["data", ".git", "node_modules"]);
@@ -26,7 +27,7 @@ function readDefaultEngine() {
       const parsed = JSON.parse(fs.readFileSync(AGENT_CONFIG_PATH, "utf-8"));
       if (parsed?.engine === "claude" || parsed?.engine === "ds") return parsed.engine;
     }
-  } catch {}
+  } catch { }
   return "ds";
 }
 
@@ -158,7 +159,7 @@ function parseAgentAction(rawText) {
     try {
       const obj = JSON.parse(cand);
       if (obj && typeof obj === "object" && typeof obj.tool === "string") return obj;
-    } catch {}
+    } catch { }
   }
   return null;
 }
@@ -193,7 +194,7 @@ function rollbackBackups(backups) {
     try {
       if (info.existed) fs.writeFileSync(info.abs, info.content, "utf-8");
       else if (fs.existsSync(info.abs)) fs.unlinkSync(info.abs);
-    } catch {}
+    } catch { }
   }
 }
 
@@ -234,7 +235,7 @@ async function executeAgentTool(action, backups) {
             if (hits.length >= 25) return { hits, truncated: true };
           }
         }
-      } catch {}
+      } catch { }
     }
     return { hits };
   }
@@ -322,7 +323,7 @@ function createModelSession(engine, { thinking = false } = {}) {
         return resChat.text;
       },
       async cleanup() {
-        await deleteConversation(convId).catch(() => {});
+        await deleteConversation(convId).catch(() => { });
       },
     };
   }
@@ -342,12 +343,12 @@ function createModelSession(engine, { thinking = false } = {}) {
       if (resDs.message_id) parentMessageId = resDs.message_id;
       return resDs.reply || "";
     },
-    async cleanup() {},
+    async cleanup() { },
   };
 }
 
 export default {
-  cmd: ["agent", "devai", "botdev"],
+  cmd: ["ai", "devai", "botdev"],
   category: "owner",
   desc: "AI Coding Agent untuk membuat/edit plugin bot langsung dari WhatsApp (Owner Only)",
   exec: async (m, { sock, args, query, command }) => {
@@ -368,9 +369,9 @@ export default {
     if (sub === "status") {
       return m.reply(
         `*STATUS AGENT*\n` +
-          `> Engine default: *${readDefaultEngine()}*\n` +
-          `> Sedang bekerja: *${isRunning ? `Ya (${currentTaskDesc})` : "Tidak"}*\n` +
-          `> Zona edit: \`plugins/<kategori>/<nama>.js\` (selain \`plugins/owner/\`)`
+        `> Engine default: *${readDefaultEngine()}*\n` +
+        `> Sedang bekerja: *${isRunning ? `Ya (${currentTaskDesc})` : "Tidak"}*\n` +
+        `> Zona edit: \`plugins/<kategori>/<nama>.js\` (selain \`plugins/owner/\`)`
       );
     }
 
@@ -410,8 +411,8 @@ export default {
             "status",
           ],
           `• Engine default: *${engine}* (override pakai \`-ds\` / \`-claude\`, tambah \`-think\` untuk DeepThink)\n` +
-            "• Hak akses AI: bebas baca `src/` & `main.js`, tapi **hanya boleh menulis/edit di `plugins/` non-owner**.\n" +
-            "• Selesai editing → otomatis tes `npm run check` → kalau cocok, push via `.git push`.",
+          "• Hak akses AI: bebas baca `src/` & `main.js`, tapi **hanya boleh menulis/edit di `plugins/` non-owner**.\n" +
+          "• Selesai editing → otomatis tes `npm run check` → kalau cocok, push via `.git push`.",
           "AI Coding Agent Bot (Owner Only)"
         )
       );
@@ -429,7 +430,7 @@ export default {
 
     const updateWait = async (statusText) => {
       if (!waitMsg?.key) return;
-      await sock.sendMessage(m.from, { text: statusText, edit: waitMsg.key }).catch(() => {});
+      await sock.sendMessage(m.from, { text: statusText, edit: waitMsg.key }).catch(() => { });
     };
 
     try {
@@ -519,9 +520,9 @@ export default {
           text:
             res.success(
               `${doneResult.summary || "Tugas selesai."}` +
-                fileLines +
-                cmdHint +
-                `\n> *Verifikasi:* ${passedCheck ? "npm run check lolos" : "tidak ada perubahan file"}`
+              fileLines +
+              cmdHint +
+              `\n> *Verifikasi:* ${passedCheck ? "npm run check lolos" : "tidak ada perubahan file"}`
             ) + gitHint,
           edit: waitMsg.key,
         }
@@ -530,17 +531,17 @@ export default {
     } catch (err) {
       console.error("[AGENT_ERR]", err);
       if (backups.size) rollbackBackups(backups);
-      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
+      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
       const errText = res.error(err?.message || String(err));
       if (waitMsg?.key) {
-        await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => {});
+        await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => { });
       } else {
         await m.reply(errText);
       }
     } finally {
       isRunning = false;
       currentTaskDesc = "";
-      if (modelSession) await modelSession.cleanup().catch(() => {});
+      if (modelSession) await modelSession.cleanup().catch(() => { });
     }
   },
 };

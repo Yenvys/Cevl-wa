@@ -6,10 +6,11 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import util from "node:util";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
+import DATA_PATHS from "../paths.js";
 
 const execFileAsync = util.promisify(execFile);
-const BIN_DIR = path.join(process.cwd(), "data", "bin");
-const COOKIES_PATH = path.join(process.cwd(), "data", "yt_cookies.txt");
+const BIN_DIR = DATA_PATHS.binDir;
+const COOKIES_PATH = DATA_PATHS.ytCookies;
 
 let cachedBinPath = null;
 let pendingDownload = null;

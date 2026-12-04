@@ -3,12 +3,13 @@ import { downloadContentFromMessage } from "baileys";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../../src/config.js";
+import DATA_PATHS from "../../src/paths.js";
 import { res } from "../../src/response.js";
 import { formatToWhatsApp, normJid, trackBotAiMessage, WHATSAPP_CHAT_PERSONA } from "../../src/utils.js";
 
 const PRIMARY_MODEL = config.geminiModel || "gemini-3.5-flash-lite";
 const FALLBACK_MODELS = [...new Set([PRIMARY_MODEL, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"].filter(Boolean))];
-const HISTORY_DIR = "./data/history";
+const HISTORY_DIR = DATA_PATHS.historyDir;
 const MAX_HISTORY = 18;
 const sentBotMsgIds = new Set();
 

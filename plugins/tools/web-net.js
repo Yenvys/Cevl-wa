@@ -7,6 +7,7 @@ import * as cheerio from "cheerio";
 import { ZipArchive } from "archiver";
 import { convertToMp4 } from "../../src/helper.js";
 import { res } from "../../src/response.js";
+import DATA_PATHS from "../../src/paths.js";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -62,7 +63,7 @@ const fetchTool = {
 
       if (txt.length > 4000) {
         const fileName = `result_${Date.now()}.html`;
-        const filePath = path.join(process.cwd(), "data", "tmp", fileName);
+        const filePath = path.join(DATA_PATHS.tmpDir, fileName);
         if (!fs.existsSync(path.dirname(filePath))) fs.mkdirSync(path.dirname(filePath), { recursive: true });
         fs.writeFileSync(filePath, txt);
 

@@ -9,12 +9,13 @@ import { getMedia, sendMultiContact } from "../../src/helper.js";
 import { res } from "../../src/response.js";
 import UserRPG from "../../src/rpg/schema.js";
 import { getInputText } from "../../src/utils.js";
+import DATA_PATHS from "../../src/paths.js";
 
 const execPromise = promisify(exec);
-const HISTORY_DIR = "./data/history";
+const HISTORY_DIR = DATA_PATHS.historyDir;
 
 function saveOwnerConfig(filePath, newOwnerList) {
-  const backupPath = path.join(process.cwd(), "data", "config.js.bak");
+  const backupPath = DATA_PATHS.configBak;
   try {
     const content = fs.readFileSync(filePath, "utf-8");
     const regexOwner = /(['"]?)ownerNumbers\1\s*:\s*\[[\s\S]*?\]/;
@@ -101,7 +102,7 @@ const cleanPlugin = {
     const opt = args[0]?.toLowerCase();
     if (opt === "--session" || opt === "-s") {
       const sessId = sock.user?.id ? sock.user.id.split(":")[0] : "default";
-      const sessionDir = path.join(process.cwd(), "data", `session_${sessId}`);
+      const sessionDir = DATA_PATHS.sessionDir(sessId);
       if (!fs.existsSync(sessionDir)) return m.reply(res.error);
 
       const files = await fsPromises.readdir(sessionDir);

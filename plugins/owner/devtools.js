@@ -5,9 +5,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import util from "node:util";
 import mimes from "mime-types";
 import { res } from "../../src/response.js";
+import DATA_PATHS from "../../src/paths.js";
 
 const WORKSPACE_DIR = process.cwd();
-const ROOT_DIR = join(WORKSPACE_DIR, "data", "doc");
+const ROOT_DIR = DATA_PATHS.docDir;
 const isSafePath = (target) => target === ROOT_DIR || target.startsWith(ROOT_DIR + sep);
 const isInsideWorkspace = (target) => target === WORKSPACE_DIR || target.startsWith(WORKSPACE_DIR + sep);
 

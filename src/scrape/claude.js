@@ -6,11 +6,12 @@ import path from "node:path";
 import mime from "mime-types";
 import { formatToWhatsApp, WHATSAPP_CHAT_PERSONA } from "../utils.js";
 import { res } from "../response.js";
+import DATA_PATHS from "../paths.js";
 
 const HOST = "https://claude.ai";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 const UUID_RE = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/;
-const CONFIG_PATH = path.join(process.cwd(), "data", "claude_config.json");
+const CONFIG_PATH = DATA_PATHS.claudeConfig;
 
 export const VALID_EFFORTS = ["low", "medium", "high", "extra", "max"];
 export const DEFAULT_NEW_CHAT_PROMPT = "obrolan baru";

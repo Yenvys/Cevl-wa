@@ -1,11 +1,12 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import DATA_PATHS from "./paths.js";
 
-const dataDir = path.join(process.cwd(), "data", "db");
+const dataDir = DATA_PATHS.dbDir;
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
-const db = new Database(path.join(dataDir, "database.db"));
+const db = new Database(DATA_PATHS.dbFile);
 db.pragma("journal_mode = WAL");
 
 db.exec(`
@@ -384,7 +385,7 @@ export function deleteNote(scopeJid, name) {
 }
 
 export function backupDatabase() {
-  const backupDir = path.join(dataDir, "backups");
+  const backupDir = DATA_PATHS.dbBackupsDir;
   if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);

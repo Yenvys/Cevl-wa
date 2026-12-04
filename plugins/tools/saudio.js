@@ -21,6 +21,7 @@ import WebP from "node-webpmux";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { config } from "../../src/config.js";
 import { res } from "../../src/response.js";
+import DATA_PATHS from "../../src/paths.js";
 import { store, audioStickerCache } from "../../src/helper.js";
 import {
   isBufferBlacklisted,
@@ -32,7 +33,7 @@ const ffmpegPath = ffmpegInstaller?.path || "ffmpeg";
 const MAX_AUDIO_DURATION = 36;
 const SESSION_SECONDS = 60;
 
-const tempDir = path.join(process.cwd(), "data", "tmp");
+const tempDir = DATA_PATHS.tmpDir;
 if (!fsSync.existsSync(tempDir)) {
   fsSync.mkdirSync(tempDir, { recursive: true });
 }

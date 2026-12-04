@@ -275,7 +275,7 @@ const claude = {
           if (org) orgMsg = `\n> *ORG_ID:* \`${org}\``;
         }
         await m.react("✅");
-        return m.reply(res.success(`Cookie Claude disimpan ke \`data/claude_config.json\`.${orgMsg}`));
+        return m.reply(res.success(`Cookie Claude disimpan ke \`data/config/claude_config.json\`.${orgMsg}`));
       }
 
       if (sub === "setorg") {

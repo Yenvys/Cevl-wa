@@ -2,6 +2,7 @@
  * main.js
  */
 import "dotenv/config";
+import DATA_PATHS from "./src/paths.js";
 import path from "path";
 import fs from "fs";
 import os from "os";
@@ -15,7 +16,7 @@ import { suppressNoisyLogs } from "./src/utils.js";
 
 suppressNoisyLogs();
 
-const customTemp = path.join(process.cwd(), "data", "tmp");
+const customTemp = DATA_PATHS.tmpDir;
 if (!fs.existsSync(customTemp)) {
   fs.mkdirSync(customTemp, { recursive: true });
 } else {
@@ -29,7 +30,7 @@ if (!fs.existsSync(customTemp)) {
         } catch {}
       }
       console.log(
-        `[STARTUP] Cleaned ${tmpFiles.length} temp file(s) from data/tmp/`,
+        `[STARTUP] Cleaned ${tmpFiles.length} temp file(s) from data/cache/tmp/`,
       );
     }
   } catch {}
@@ -60,7 +61,7 @@ for (const { key, required, label } of envValidation) {
   }
 }
 
-const storeFilePath = path.join(process.cwd(), "data", "store.json");
+const storeFilePath = DATA_PATHS.storeFile;
 
 async function main() {
   const sessionId = process.argv[2] || process.env.SESSION_ID || "default";
@@ -71,7 +72,7 @@ async function main() {
   if (fs.existsSync(storeFilePath)) {
     try {
       store.readFromFile(storeFilePath);
-      log.info("Berhasil memuat riwayat chat lama dari data/store.json");
+      log.info("Berhasil memuat riwayat chat lama dari data/core/store.json");
     } catch (e) {
       log.error("STORE_READ_ERR", `Gagal membaca file store: ${e.message}`);
     }

@@ -9,12 +9,13 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import DATA_PATHS from "../paths.js";
 
 const execFileAsync = promisify(execFile);
 const ffmpegPath = ffmpegInstaller?.path || "ffmpeg";
 ffmpeg.setFfmpegPath(ffmpegPath);
 
-const tempDir = path.join(process.cwd(), "data", "tmp");
+const tempDir = DATA_PATHS.tmpDir;
 if (!fsSync.existsSync(tempDir)) {
   fsSync.mkdirSync(tempDir, { recursive: true });
 }

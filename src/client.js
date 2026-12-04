@@ -15,6 +15,7 @@ import pino from "pino";
 import qrcode from "qrcode-terminal";
 import readline from "node:readline";
 import wrapSocket, { getMessageFromStoreById } from "./helper.js";
+import DATA_PATHS from "./paths.js";
 
 const ask = (text) => {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -42,10 +43,9 @@ async function resolveLatestWaVersion(logger) {
 
 export async function startSock(sessionId, logger, onSocketReady, _retryCount = 0, _loginState = {}) {
   const MAX_RETRIES = 10;
-  const dataDir = path.join(process.cwd(), "data");
-  const sessionDir = path.join(dataDir, `session_${sessionId}`);
+  const sessionDir = DATA_PATHS.sessionDir(sessionId);
 
-  if (!fsSync.existsSync(dataDir)) await fs.mkdir(dataDir, { recursive: true });
+  if (!fsSync.existsSync(path.dirname(sessionDir))) await fs.mkdir(path.dirname(sessionDir), { recursive: true });
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 

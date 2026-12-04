@@ -1,7 +1,7 @@
 import fs from "node:fs";
-import path from "node:path";
+import DATA_PATHS from "./paths.js";
 
-const defenseFile = path.join(process.cwd(), "data", "defense.json");
+const defenseFile = DATA_PATHS.defenseFile;
 
 export function getDefenseConfig() {
   try {
