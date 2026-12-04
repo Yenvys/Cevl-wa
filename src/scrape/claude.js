@@ -663,7 +663,7 @@ export async function sendClaudeCompletion(promptText, opts = {}) {
   return {
     convId,
     title: generatedTitle || detailAfter?.name || "",
-    text: cleanWaText(textAcc),
+    text: opts.rawOutput ? textAcc : cleanWaText(textAcc),
     outputFiles: extractOutputFiles([rawStream, detailStr], convId, orgBase),
   };
 }

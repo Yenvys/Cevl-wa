@@ -1,0 +1,546 @@
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import util from "node:util";
+import { res } from "../../src/response.js";
+import deepseek from "../../src/scrape/deepseek.js";
+import { deleteConversation, ensureConfigReady, sendClaudeCompletion } from "../../src/scrape/claude.js";
+
+const execFileAsync = util.promisify(execFile);
+const WORKSPACE_DIR = process.cwd();
+const AGENT_CONFIG_PATH = path.join(WORKSPACE_DIR, "data", "agent_config.json");
+const MAX_STEPS = 10;
+
+const BLOCKED_TOP_NAMES = new Set(["data", ".git", "node_modules"]);
+const WRITABLE_PLUGIN_RE = /^plugins\/(?!owner\/)[a-z0-9_-]+\/[a-z0-9_.-]+\.js$/i;
+const SENSITIVE_HINT_MSG =
+  "Akses ditolak: path ini diblokir atau bersifat read-only (hanya boleh membaca struktur bot, edit hanya diizinkan pada plugin non-owner di `plugins/<kategori>/<nama>.js`).";
+
+let isRunning = false;
+let currentTaskDesc = "";
+
+function readDefaultEngine() {
+  try {
+    if (fs.existsSync(AGENT_CONFIG_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(AGENT_CONFIG_PATH, "utf-8"));
+      if (parsed?.engine === "claude" || parsed?.engine === "ds") return parsed.engine;
+    }
+  } catch {}
+  return "ds";
+}
+
+function saveDefaultEngine(engine) {
+  fs.mkdirSync(path.dirname(AGENT_CONFIG_PATH), { recursive: true });
+  fs.writeFileSync(AGENT_CONFIG_PATH, JSON.stringify({ engine }, null, 2));
+}
+
+function resolveNearestExistingRealpath(absTarget) {
+  let cursor = absTarget;
+  while (true) {
+    if (fs.existsSync(cursor)) return fs.realpathSync(cursor);
+    const parent = path.dirname(cursor);
+    if (parent === cursor) return cursor;
+    cursor = parent;
+  }
+}
+
+export function resolveScopedPath(rawRelPath, mode = "read") {
+  const input = String(rawRelPath ?? "").trim().replace(/\\/g, "/");
+  if (input.includes("\0")) return { ok: false, reason: "Path tidak valid." };
+
+  const cleaned = input === "" || input === "." ? "." : input.replace(/^\.\//, "");
+  if (cleaned.startsWith("/") || /^[a-zA-Z]:/.test(cleaned) || cleaned.startsWith("~")) {
+    return { ok: false, reason: "Path absolut tidak diizinkan." };
+  }
+
+  const realRoot = fs.realpathSync(WORKSPACE_DIR);
+  const absTarget = path.resolve(WORKSPACE_DIR, cleaned);
+  const rel = path.relative(WORKSPACE_DIR, absTarget).replace(/\\/g, "/");
+
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    return { ok: false, reason: "Path keluar dari direktori bot." };
+  }
+
+  const realAncestor = resolveNearestExistingRealpath(absTarget);
+  if (realAncestor !== realRoot && !realAncestor.startsWith(realRoot + path.sep)) {
+    return { ok: false, reason: "Symlink keluar dari workspace ditolak." };
+  }
+
+  if (rel === "" || rel === ".") {
+    if (mode === "list" || mode === "search") return { ok: true, rel: ".", abs: WORKSPACE_DIR };
+    return { ok: false, reason: "Tidak bisa membaca/menulis root direktori sebagai file." };
+  }
+
+  const parts = rel.split("/");
+  const top = parts[0];
+  if (BLOCKED_TOP_NAMES.has(top) || /^\.env(?:\.|$)/i.test(top) && top !== ".env.example") {
+    return { ok: false, reason: `Akses ke "${rel}" diblokir demi keamanan.` };
+  }
+
+  if (mode === "write") {
+    if (!WRITABLE_PLUGIN_RE.test(rel)) {
+      return { ok: false, reason: SENSITIVE_HINT_MSG };
+    }
+  }
+
+  return { ok: true, rel, abs: absTarget };
+}
+
+function walkReadableFiles(dirRel = ".", depth = 0, out = []) {
+  if (depth > 4 || out.length >= 200) return out;
+  const check = resolveScopedPath(dirRel, "list");
+  if (!check.ok || !fs.existsSync(check.abs)) return out;
+
+  const entries = fs.readdirSync(check.abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    if (out.length >= 200) break;
+    const childRel = dirRel === "." ? entry.name : `${dirRel}/${entry.name}`;
+    const childCheck = resolveScopedPath(childRel, "read");
+    if (!childCheck.ok) continue;
+
+    if (entry.isDirectory()) {
+      walkReadableFiles(childRel, depth + 1, out);
+    } else if (entry.isFile()) {
+      out.push(childRel);
+    }
+  }
+  return out;
+}
+
+function buildCodebaseSnapshot() {
+  const all = walkReadableFiles(".");
+  const core = all.filter((f) => f === "main.js" || f === "package.json" || f.startsWith("src/"));
+  const plugins = all.filter((f) => f.startsWith("plugins/"));
+  return (
+    `Core (${core.length}): ${core.join(", ")}\n` +
+    `Plugins (${plugins.length}): ${plugins.join(", ")}`
+  );
+}
+
+function buildSystemInstruction() {
+  return (
+    "Kamu adalah AI Developer Agent untuk bot WhatsApp ESM (Node.js / Baileys).\n" +
+    "ATURAN HAK AKSES:\n" +
+    "- File sensitif (`.env`, `data/`, `.git/`, `node_modules/`) DIBLOKIR total.\n" +
+    "- `main.js`, `src/`, `package.json`, `scripts/`, dan `plugins/owner/` bersifat READ-ONLY (boleh `read_file`, `list_files`, `search_code`, DILARANG `write_file`/`edit_file`/`delete_file`).\n" +
+    "- Kamu HANYA boleh membuat/mengedit/menghapus file di `plugins/<kategori>/<nama>.js` (kecuali `plugins/owner/`).\n\n" +
+    "KONVENSI PLUGIN BOT INI:\n" +
+    "- ESM (`import ... from \"../../src/...\"`), export default `{ cmd: [\"...\"], category: \"...\", desc: \"...\", exec: async (m, { sock, args, query, text, command, isOwner, isAdmin }) => { ... } }` (atau array of plugin objects).\n" +
+    "- Gunakan helper yang sudah ada seperti `res` (`../../src/response.js`), `db` (`../../src/database.js`), `getMedia` (`../../src/helper.js`), `getQuotedText`/`getInputText` (`../../src/utils.js`).\n" +
+    "- Jangan pakai placeholder/TODO; tulis kode lengkap yang langsung jalan, cek syntax/alias duplikat dengan `run_check` sebelum `done`.\n\n" +
+    "PROTOKOL OUTPUT (WAJIB):\n" +
+    "Balas HANYA 1 objek JSON valid tanpa teks lain di luar JSON. Pilih salah satu tool:\n" +
+    `1. {"tool":"list_files","dir":"plugins"}\n` +
+    `2. {"tool":"search_code","pattern":"res\\\\.format","dir":"plugins"}\n` +
+    `3. {"tool":"read_file","path":"plugins/tools/assistant.js","start":1,"end":120}\n` +
+    `4. {"tool":"write_file","path":"plugins/tools/namafitur.js","content":"...full code..."}\n` +
+    `5. {"tool":"edit_file","path":"plugins/tools/namafitur.js","target":"exact old text","replacement":"new text"}\n` +
+    `6. {"tool":"delete_file","path":"plugins/tools/namafitur.js"}\n` +
+    `7. {"tool":"run_check"}\n` +
+    `8. {"tool":"done","summary":"ringkasan singkat apa yang dibuat/diubah","commands":[".cmd1"]}\n\n` +
+    `PETA REPO SAAT INI:\n${buildCodebaseSnapshot()}`
+  );
+}
+
+function parseAgentAction(rawText) {
+  const txt = String(rawText || "").trim();
+  const candidates = [txt];
+  const fenceMatch = txt.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch?.[1]) candidates.unshift(fenceMatch[1].trim());
+  const firstBrace = txt.indexOf("{");
+  const lastBrace = txt.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(txt.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const cand of candidates) {
+    try {
+      const obj = JSON.parse(cand);
+      if (obj && typeof obj === "object" && typeof obj.tool === "string") return obj;
+    } catch {}
+  }
+  return null;
+}
+
+async function runCiCheck() {
+  try {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [path.join("scripts", "ci-check.mjs")], {
+      cwd: WORKSPACE_DIR,
+      timeout: 90000,
+      maxBuffer: 1024 * 1024,
+    });
+    return { ok: true, output: `${stdout || ""}\n${stderr || ""}`.trim() };
+  } catch (err) {
+    return {
+      ok: false,
+      output: `${err.stdout || ""}\n${err.stderr || ""}\n${err.message || ""}`.trim(),
+    };
+  }
+}
+
+function recordBackup(backups, absPath, relPath) {
+  if (backups.has(relPath)) return;
+  if (fs.existsSync(absPath)) {
+    backups.set(relPath, { existed: true, abs: absPath, content: fs.readFileSync(absPath, "utf-8") });
+  } else {
+    backups.set(relPath, { existed: false, abs: absPath, content: null });
+  }
+}
+
+function rollbackBackups(backups) {
+  for (const [, info] of backups.entries()) {
+    try {
+      if (info.existed) fs.writeFileSync(info.abs, info.content, "utf-8");
+      else if (fs.existsSync(info.abs)) fs.unlinkSync(info.abs);
+    } catch {}
+  }
+}
+
+async function executeAgentTool(action, backups) {
+  const tool = action.tool;
+
+  if (tool === "list_files") {
+    const dir = action.dir || ".";
+    const check = resolveScopedPath(dir, "list");
+    if (!check.ok) return { error: check.reason };
+    const files = walkReadableFiles(check.rel);
+    return { files: files.slice(0, 120), total: files.length };
+  }
+
+  if (tool === "search_code") {
+    const patternStr = String(action.pattern || "").trim();
+    if (!patternStr || patternStr.length > 120) return { error: "Pattern kosong atau terlalu panjang." };
+    const dir = action.dir || ".";
+    const check = resolveScopedPath(dir, "search");
+    if (!check.ok) return { error: check.reason };
+
+    let regex;
+    try {
+      regex = new RegExp(patternStr, "i");
+    } catch (e) {
+      return { error: `Regex invalid: ${e.message}` };
+    }
+
+    const hits = [];
+    for (const rel of walkReadableFiles(check.rel)) {
+      if (!/\.(?:js|mjs|json|yml)$/i.test(rel)) continue;
+      const full = path.join(WORKSPACE_DIR, rel);
+      try {
+        const lines = fs.readFileSync(full, "utf-8").split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          if (regex.test(lines[i])) {
+            hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 140)}`);
+            if (hits.length >= 25) return { hits, truncated: true };
+          }
+        }
+      } catch {}
+    }
+    return { hits };
+  }
+
+  if (tool === "read_file") {
+    const check = resolveScopedPath(action.path, "read");
+    if (!check.ok) return { error: check.reason };
+    if (!fs.existsSync(check.abs)) return { error: `File tidak ditemukan: ${check.rel}` };
+    const lines = fs.readFileSync(check.abs, "utf-8").split(/\r?\n/);
+    const start = Math.max(1, Number(action.start) || 1);
+    const end = Math.min(lines.length, Math.max(start, Number(action.end) || start + 159));
+    const clampedEnd = Math.min(end, start + 199);
+    const numbered = lines
+      .slice(start - 1, clampedEnd)
+      .map((l, idx) => `${start + idx}: ${l}`)
+      .join("\n");
+    return { path: check.rel, totalLines: lines.length, start, end: clampedEnd, content: numbered };
+  }
+
+  if (tool === "write_file") {
+    const check = resolveScopedPath(action.path, "write");
+    if (!check.ok) return { error: check.reason };
+    if (typeof action.content !== "string" || !action.content.trim()) {
+      return { error: "content tidak boleh kosong." };
+    }
+    recordBackup(backups, check.abs, check.rel);
+    fs.mkdirSync(path.dirname(check.abs), { recursive: true });
+    fs.writeFileSync(check.abs, action.content, "utf-8");
+    return { ok: true, wrote: check.rel, dirty: true };
+  }
+
+  if (tool === "edit_file") {
+    const check = resolveScopedPath(action.path, "write");
+    if (!check.ok) return { error: check.reason };
+    if (!fs.existsSync(check.abs)) return { error: `File tidak ditemukan: ${check.rel}` };
+    const target = String(action.target || "");
+    const replacement = String(action.replacement ?? "");
+    if (!target) return { error: "target tidak boleh kosong." };
+
+    const raw = fs.readFileSync(check.abs, "utf-8");
+    const firstIdx = raw.indexOf(target);
+    if (firstIdx === -1) return { error: "target tidak ditemukan persis di dalam file." };
+    if (raw.indexOf(target, firstIdx + 1) !== -1) {
+      return { error: "target muncul lebih dari satu kali; perjelas teks target agar unik." };
+    }
+
+    recordBackup(backups, check.abs, check.rel);
+    const updated = raw.slice(0, firstIdx) + replacement + raw.slice(firstIdx + target.length);
+    fs.writeFileSync(check.abs, updated, "utf-8");
+    return { ok: true, edited: check.rel, dirty: true };
+  }
+
+  if (tool === "delete_file") {
+    const check = resolveScopedPath(action.path, "write");
+    if (!check.ok) return { error: check.reason };
+    if (!fs.existsSync(check.abs)) return { error: `File tidak ditemukan: ${check.rel}` };
+    recordBackup(backups, check.abs, check.rel);
+    fs.unlinkSync(check.abs);
+    return { ok: true, deleted: check.rel, dirty: true };
+  }
+
+  if (tool === "run_check") {
+    const checkRes = await runCiCheck();
+    return { ok: checkRes.ok, output: checkRes.output.slice(-1500), checked: true };
+  }
+
+  return { error: `Tool "${tool}" tidak dikenal.` };
+}
+
+function createModelSession(engine, { thinking = false } = {}) {
+  if (engine === "claude") {
+    const convId = crypto.randomUUID();
+    let isFirst = true;
+    return {
+      name: "Claude",
+      async send(prompt) {
+        await ensureConfigReady({ requireChatId: false });
+        const resChat = await sendClaudeCompletion(prompt, {
+          convId,
+          isNewChat: isFirst,
+          skipPersona: true,
+          rawOutput: true,
+        });
+        isFirst = false;
+        return resChat.text;
+      },
+      async cleanup() {
+        await deleteConversation(convId).catch(() => {});
+      },
+    };
+  }
+
+  const token = deepseek.readToken();
+  if (!token) {
+    throw new Error("Token DeepSeek belum diatur (isi via `.ds settoken <token>` atau pilih `.agent -claude`).");
+  }
+  let sessionId = null;
+  let parentMessageId = null;
+
+  return {
+    name: thinking ? "DeepSeek Think" : "DeepSeek",
+    async send(prompt) {
+      if (!sessionId) sessionId = await deepseek.createSession(token);
+      const resDs = await deepseek.chat(token, prompt, sessionId, parentMessageId, { thinking, search: false });
+      if (resDs.message_id) parentMessageId = resDs.message_id;
+      return resDs.reply || "";
+    },
+    async cleanup() {},
+  };
+}
+
+export default {
+  cmd: ["agent", "devai", "botdev"],
+  category: "owner",
+  desc: "AI Coding Agent untuk membuat/edit plugin bot langsung dari WhatsApp (Owner Only)",
+  exec: async (m, { sock, args, query, command }) => {
+    if (!m.isOwner) return m.reply(res.owner);
+
+    const sub = (args[0] || "").toLowerCase();
+    if (sub === "engine") {
+      const target = (args[1] || "").toLowerCase();
+      if (!["ds", "deepseek", "claude", "cl"].includes(target)) {
+        return m.reply(res.format(m.prefix, `${command} engine <ds|claude>`, ["ds", "claude"], `Engine default saat ini: *${readDefaultEngine()}*`));
+      }
+      const norm = target === "claude" || target === "cl" ? "claude" : "ds";
+      saveDefaultEngine(norm);
+      await m.react("✅");
+      return m.reply(res.success(`Engine default agent diubah ke *${norm}*.`));
+    }
+
+    if (sub === "status") {
+      return m.reply(
+        `*STATUS AGENT*\n` +
+          `> Engine default: *${readDefaultEngine()}*\n` +
+          `> Sedang bekerja: *${isRunning ? `Ya (${currentTaskDesc})` : "Tidak"}*\n` +
+          `> Zona edit: \`plugins/<kategori>/<nama>.js\` (selain \`plugins/owner/\`)`
+      );
+    }
+
+    if (sub === "unlock" || sub === "reset") {
+      isRunning = false;
+      currentTaskDesc = "";
+      await m.react("🔓");
+      return m.reply(res.success("Lock status agent di-reset."));
+    }
+
+    let rawPrompt = (query || args.join(" ") || "").trim();
+    let engine = readDefaultEngine();
+    let thinking = false;
+
+    if (/(?:^|\s)(?:--?claude|--?cl)(?=\s|$)/i.test(rawPrompt)) {
+      engine = "claude";
+      rawPrompt = rawPrompt.replace(/(?:^|\s)(?:--?claude|--?cl)(?=\s|$)/gi, " ").trim();
+    } else if (/(?:^|\s)(?:--?deepseek|--?ds)(?=\s|$)/i.test(rawPrompt)) {
+      engine = "ds";
+      rawPrompt = rawPrompt.replace(/(?:^|\s)(?:--?deepseek|--?ds)(?=\s|$)/gi, " ").trim();
+    }
+
+    if (/(?:^|\s)(?:--?think|-t)(?=\s|$)/i.test(rawPrompt)) {
+      thinking = true;
+      rawPrompt = rawPrompt.replace(/(?:^|\s)(?:--?think|-t)(?=\s|$)/gi, " ").trim();
+    }
+
+    if (!rawPrompt) {
+      return m.reply(
+        res.format(
+          m.prefix,
+          command,
+          [
+            "buat plugin .pilih di plugins/tools/ buat milih 1 opsi random dipisah |",
+            "-claude tambahin command .spin di plugins/tools/",
+            "engine ds",
+            "status",
+          ],
+          `• Engine default: *${engine}* (override pakai \`-ds\` / \`-claude\`, tambah \`-think\` untuk DeepThink)\n` +
+            "• Hak akses AI: bebas baca `src/` & `main.js`, tapi **hanya boleh menulis/edit di `plugins/` non-owner**.\n" +
+            "• Selesai editing → otomatis tes `npm run check` → kalau cocok, push via `.git push`.",
+          "AI Coding Agent Bot (Owner Only)"
+        )
+      );
+    }
+
+    if (isRunning) {
+      return m.reply(res.warn(`Agent masih mengerjakan tugas lain: *${currentTaskDesc}*. Tunggu sebentar ya.`));
+    }
+
+    isRunning = true;
+    currentTaskDesc = rawPrompt.slice(0, 60);
+    const backups = new Map();
+    let modelSession = null;
+    let waitMsg = null;
+
+    const updateWait = async (statusText) => {
+      if (!waitMsg?.key) return;
+      await sock.sendMessage(m.from, { text: statusText, edit: waitMsg.key }).catch(() => {});
+    };
+
+    try {
+      modelSession = createModelSession(engine, { thinking });
+      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
+      waitMsg = await m.reply(`_Agent (${modelSession.name}) mulai menganalisis struktur bot..._`);
+
+      let promptForTurn =
+        `${buildSystemInstruction()}\n\n` +
+        `TUGAS USER:\n${rawPrompt}\n\n` +
+        `Mulai dengan membaca file contoh plugin/helper yang relevan terlebih dahulu, lalu buat/edit plugin, jalankan run_check, dan akhiri dengan done.`;
+
+      let dirtySinceLastCheck = false;
+      let passedCheck = true;
+      let doneResult = null;
+
+      for (let step = 1; step <= MAX_STEPS; step++) {
+        const rawReply = await modelSession.send(promptForTurn);
+        const action = parseAgentAction(rawReply);
+
+        if (!action) {
+          promptForTurn = "Format salah. Balas HANYA 1 objek JSON valid sesuai daftar tool tanpa teks tambahan.";
+          continue;
+        }
+
+        if (action.tool === "done") {
+          if (dirtySinceLastCheck) {
+            await updateWait(`_Step ${step}/${MAX_STEPS}: memverifikasi dengan npm run check..._`);
+            const ciRes = await runCiCheck();
+            passedCheck = ciRes.ok;
+            if (!ciRes.ok) {
+              promptForTurn =
+                `TOOL_RESULT run_check GAGAL. Perbaiki error berikut sebelum memanggil done:\n${ciRes.output.slice(-1500)}`;
+              continue;
+            }
+            dirtySinceLastCheck = false;
+          }
+          doneResult = action;
+          break;
+        }
+
+        const labelMap = {
+          list_files: `melihat folder ${action.dir || "."}`,
+          search_code: `mencari "${action.pattern || ""}"`,
+          read_file: `membaca ${action.path || "file"}`,
+          write_file: `menulis ${action.path || "file"}`,
+          edit_file: `mengedit ${action.path || "file"}`,
+          delete_file: `menghapus ${action.path || "file"}`,
+          run_check: "menjalankan npm run check",
+        };
+        await updateWait(`_Step ${step}/${MAX_STEPS}: ${labelMap[action.tool] || action.tool}..._`);
+
+        const toolOut = await executeAgentTool(action, backups);
+        if (toolOut.dirty) {
+          dirtySinceLastCheck = true;
+          passedCheck = false;
+        } else if (toolOut.checked) {
+          passedCheck = Boolean(toolOut.ok);
+          if (toolOut.ok) dirtySinceLastCheck = false;
+        }
+
+        promptForTurn = `TOOL_RESULT (${action.tool}):\n${JSON.stringify(toolOut).slice(0, 8000)}\n\nLanjutkan dengan 1 JSON tool berikutnya.`;
+      }
+
+      if (!doneResult) {
+        if (dirtySinceLastCheck || !passedCheck) {
+          rollbackBackups(backups);
+          throw new Error("Agent melebihi batas langkah dan perubahan dibatalkan otomatis agar bot tetap aman.");
+        }
+        doneResult = { summary: "Selesai diproses sesuai batas langkah.", commands: [] };
+      }
+
+      const touched = Array.from(backups.keys());
+      const cmdHint = Array.isArray(doneResult.commands) && doneResult.commands.length
+        ? `\n> *Coba tes:* ${doneResult.commands.join(", ")}`
+        : "";
+      const fileLines = touched.length
+        ? `\n> *File diubah (${touched.length}):* ${touched.map((f) => `\`${f}\``).join(", ")}`
+        : "";
+      const gitHint = touched.length
+        ? `\n\n_Kalau udah cocok setelah dites, push ke GitHub pakai:_ \`${m.prefix}git push feat: ...\`\n_Kalau mau batalin perubahan:_ \`${m.prefix}git discard\``
+        : "";
+
+      await sock.sendMessage(
+        m.from,
+        {
+          text:
+            res.success(
+              `${doneResult.summary || "Tugas selesai."}` +
+                fileLines +
+                cmdHint +
+                `\n> *Verifikasi:* ${passedCheck ? "npm run check lolos" : "tidak ada perubahan file"}`
+            ) + gitHint,
+          edit: waitMsg.key,
+        }
+      );
+      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
+    } catch (err) {
+      console.error("[AGENT_ERR]", err);
+      if (backups.size) rollbackBackups(backups);
+      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => {});
+      const errText = res.error(err?.message || String(err));
+      if (waitMsg?.key) {
+        await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => {});
+      } else {
+        await m.reply(errText);
+      }
+    } finally {
+      isRunning = false;
+      currentTaskDesc = "";
+      if (modelSession) await modelSession.cleanup().catch(() => {});
+    }
+  },
+};
