@@ -10,6 +10,7 @@ import { res } from "../../src/response.js";
 import { sendButton } from "../../src/button.js";
 import { OmDownloader } from "../../src/omdown.js";
 import ytMusic from "../../src/scrape/ytmusic.js";
+import { ytDlpDownload, ytDlpInfo, ytDlpSearch } from "../../src/scrape/ytdlp.js";
 
 const omDownloader = new OmDownloader();
 const ffmpegPath = ffmpegInstaller.path || "ffmpeg";
@@ -65,14 +66,47 @@ async function searchYoutube(query) {
     if (results.length) return results;
   } catch {}
 
-  const fallbackSearch = await yts(query);
-  return (fallbackSearch.videos || []).map((v) => ({
-    videoId: v.videoId,
-    title: v.title,
-    channel: v.author?.name || "YouTube",
-    duration: v.timestamp || "0:00",
-    url: v.url,
-  }));
+  try {
+    const fallbackSearch = await yts(query);
+    const items = (fallbackSearch.videos || []).map((v) => ({
+      videoId: v.videoId,
+      title: v.title,
+      channel: v.author?.name || "YouTube",
+      duration: v.timestamp || "0:00",
+      url: v.url,
+    }));
+    if (items.length) return items;
+  } catch (ytsErr) {
+    console.warn("[YT_SEARCH] yt-search backup error:", ytsErr.message);
+  }
+
+  return await ytDlpSearch(query, 5);
+}
+
+async function fetchVideoDetail(videoId, cleanUrl) {
+  try {
+    const detail = await yts({ videoId });
+    if (detail?.title) {
+      return {
+        title: detail.title,
+        channel: detail.author?.name || "YouTube Channel",
+        duration: detail.timestamp || "0:00",
+        views: detail.views ? Number(detail.views).toLocaleString("id-ID") : "-",
+        thumbnail: detail.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      };
+    }
+  } catch (err) {
+    console.warn("[YT_INFO] yt-search failed, trying yt-dlp backup:", err.message);
+  }
+
+  const info = await ytDlpInfo(cleanUrl);
+  return {
+    title: info.title || "YouTube Video",
+    channel: info.channel || "YouTube Channel",
+    duration: info.duration || "0:00",
+    views: info.views ? Number(info.views).toLocaleString("id-ID") : "-",
+    thumbnail: info.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+  };
 }
 
 async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
@@ -112,30 +146,95 @@ async function fetchDownloadUrl(youtubeUrl, targetType = "mp3") {
   throw new Error("Gagal mengambil media YouTube dari server.");
 }
 
+async function sendResolvedYoutubeMedia(sock, m, videoUrl, targetType = "mp3") {
+  const isAudio = targetType === "mp3";
+
+  // Engine 1: yt-dlp (utama)
+  try {
+    const dl = await ytDlpDownload(videoUrl, targetType);
+    try {
+      const payload = isAudio
+        ? {
+            audio: fs.readFileSync(dl.filePath),
+            mimetype: "audio/mpeg",
+            ptt: false,
+            fileName: `${dl.title || "YouTube_Audio"}.mp3`,
+          }
+        : {
+            video: fs.readFileSync(dl.filePath),
+            caption: `🎬 *${dl.title || "YouTube Video"}*`,
+            mimetype: "video/mp4",
+          };
+      await sock.sendMessage(m.from, payload, { quoted: m });
+      return dl.title || "YouTube Media";
+    } finally {
+      dl.cleanup();
+    }
+  } catch (ytdlpErr) {
+    console.warn("[YT] yt-dlp failed, switching to OmDownloader/yt-search backup:", ytdlpErr.message);
+  }
+
+  // Backup 1 & 2: OmDownloader / YouTube Music
+  const fileData = await fetchDownloadUrl(videoUrl, targetType);
+
+  if (isAudio) {
+    const randomId = crypto.randomBytes(4).toString("hex");
+    const rawFile = path.join(tmpdir(), `yt_raw_${randomId}.mp3`);
+    const readyFile = path.join(tmpdir(), `yt_ready_${randomId}.mp3`);
+
+    await downloadToFile(fileData.fileUrl, rawFile, fileData.cookies);
+
+    await new Promise((resolve) => {
+      exec(`"${ffmpegPath}" -i "${rawFile}" -b:a 128k -map a "${readyFile}" -y`, async (err) => {
+        const sendPath = err || !fs.existsSync(readyFile) ? rawFile : readyFile;
+        try {
+          await sock.sendMessage(
+            m.from,
+            {
+              audio: fs.readFileSync(sendPath),
+              mimetype: "audio/mpeg",
+              ptt: false,
+              fileName: `${fileData.title || "YouTube_Audio"}.mp3`,
+            },
+            { quoted: m }
+          );
+        } finally {
+          if (fs.existsSync(rawFile)) fs.unlinkSync(rawFile);
+          if (fs.existsSync(readyFile)) fs.unlinkSync(readyFile);
+          resolve();
+        }
+      });
+    });
+    return fileData.title || "YouTube Audio";
+  }
+
+  if (fileData.cookies) {
+    const randomId = crypto.randomBytes(4).toString("hex");
+    const videoFile = path.join(tmpdir(), `yt_vid_${randomId}.mp4`);
+    await downloadToFile(fileData.fileUrl, videoFile, fileData.cookies);
+    try {
+      await sock.sendMessage(
+        m.from,
+        { video: fs.readFileSync(videoFile), caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
+        { quoted: m }
+      );
+    } finally {
+      if (fs.existsSync(videoFile)) fs.unlinkSync(videoFile);
+    }
+  } else {
+    await sock.sendMessage(
+      m.from,
+      { video: { url: fileData.fileUrl }, caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
+      { quoted: m }
+    );
+  }
+  return fileData.title || "YouTube Video";
+}
+
 export async function downloadAndSendYoutubeMp4(sock, m, videoUrl) {
   await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
   try {
-    const fileData = await fetchDownloadUrl(videoUrl, "mp4");
-    if (fileData.cookies) {
-      const randomId = crypto.randomBytes(4).toString("hex");
-      const videoFile = path.join(tmpdir(), `yt_vid_${randomId}.mp4`);
-      await downloadToFile(fileData.fileUrl, videoFile, fileData.cookies);
-      try {
-        await sock.sendMessage(
-          m.from,
-          { video: fs.readFileSync(videoFile), caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
-          { quoted: m }
-        );
-      } finally {
-        if (fs.existsSync(videoFile)) fs.unlinkSync(videoFile);
-      }
-    } else {
-      await sock.sendMessage(
-        m.from,
-        { video: { url: fileData.fileUrl }, caption: `🎬 *${fileData.title}*`, mimetype: "video/mp4" },
-        { quoted: m }
-      );
-    }
+    await sendResolvedYoutubeMedia(sock, m, videoUrl, "mp4");
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
     return true;
   } catch (err) {
@@ -174,77 +273,14 @@ async function handleDownload(sock, m, videoUrl, targetType = "mp3", previewKey 
   }
 
   try {
-    const fileData = await fetchDownloadUrl(videoUrl, targetType);
-
-    if (isAudio) {
-      const randomId = crypto.randomBytes(4).toString("hex");
-      const rawFile = path.join(tmpdir(), `yt_raw_${randomId}.mp3`);
-      const readyFile = path.join(tmpdir(), `yt_ready_${randomId}.mp3`);
-
-      try {
-        await downloadToFile(fileData.fileUrl, rawFile, fileData.cookies);
-      } catch (dlErr) {
-        throw new Error(`Gagal mengunduh audio: ${dlErr.message}`);
-      }
-
-      await new Promise((resolve) => {
-        exec(`"${ffmpegPath}" -i "${rawFile}" -b:a 128k -map a "${readyFile}" -y`, async (err) => {
-          const sendPath = err || !fs.existsSync(readyFile) ? rawFile : readyFile;
-          try {
-            await sock.sendMessage(
-              m.from,
-              {
-                audio: fs.readFileSync(sendPath),
-                mimetype: "audio/mpeg",
-                ptt: false,
-                fileName: `${fileData.title || "YouTube_Audio"}.mp3`,
-              },
-              { quoted: m }
-            );
-          } finally {
-            if (fs.existsSync(rawFile)) fs.unlinkSync(rawFile);
-            if (fs.existsSync(readyFile)) fs.unlinkSync(readyFile);
-            resolve();
-          }
-        });
-      });
-    } else {
-      if (fileData.cookies) {
-        const randomId = crypto.randomBytes(4).toString("hex");
-        const videoFile = path.join(tmpdir(), `yt_vid_${randomId}.mp4`);
-        await downloadToFile(fileData.fileUrl, videoFile, fileData.cookies);
-        try {
-          await sock.sendMessage(
-            m.from,
-            {
-              video: fs.readFileSync(videoFile),
-              caption: `🎬 *${fileData.title}*`,
-              mimetype: "video/mp4",
-            },
-            { quoted: m }
-          );
-        } finally {
-          if (fs.existsSync(videoFile)) fs.unlinkSync(videoFile);
-        }
-      } else {
-        await sock.sendMessage(
-          m.from,
-          {
-            video: { url: fileData.fileUrl },
-            caption: `🎬 *${fileData.title}*`,
-            mimetype: "video/mp4",
-          },
-          { quoted: m }
-        );
-      }
-    }
+    const title = await sendResolvedYoutubeMedia(sock, m, videoUrl, targetType);
 
     await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
 
     // Edit teks status menjadi selesai (tanpa mengirim pesan baru atau delete message)
     if (statusKey) {
       await sock.sendMessage(m.from, {
-        text: `_✅ Selesai mengunduh ${isAudio ? "Audio (MP3)" : "Video (MP4)"}: *${fileData.title || "YouTube Media"}*_`,
+        text: `_✅ Selesai mengunduh ${isAudio ? "Audio (MP3)" : "Video (MP4)"}: *${title}*_`,
         edit: statusKey.key || statusKey,
       }).catch(() => {});
     }
@@ -326,12 +362,7 @@ export default {
       await sock.sendMessage(m.from, { react: { text: "🔍", key: m.key } });
 
       try {
-        const detail = await yts({ videoId });
-        const title = detail.title || "YouTube Video";
-        const channel = detail.author?.name || "YouTube Channel";
-        const duration = detail.timestamp || "0:00";
-        const views = detail.views ? Number(detail.views).toLocaleString("id-ID") : "-";
-        const thumbnail = detail.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        const { title, channel, duration, views, thumbnail } = await fetchVideoDetail(videoId, cleanUrl);
 
         const bodyText =
           `> *Judul:* ${title}\n` +
