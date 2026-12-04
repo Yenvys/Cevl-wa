@@ -7,6 +7,7 @@ import { res } from "../../src/response.js";
 import DATA_PATHS from "../../src/paths.js";
 import deepseek from "../../src/scrape/deepseek.js";
 import { deleteConversation, ensureConfigReady, sendClaudeCompletion } from "../../src/scrape/claude.js";
+import { isCommandMessage, trackBotAiMessage } from "../../src/utils.js";
 
 const execFileAsync = util.promisify(execFile);
 const WORKSPACE_DIR = process.cwd();
@@ -393,11 +394,68 @@ async function executeAgentTool(action, backups) {
   }
 }
 
+const THREAD_TTL_MS = 3 * 60 * 60 * 1000;
+const MAX_THREADS = 40;
+const agentThreads = new Map();
+
+function pruneThreads() {
+  const now = Date.now();
+  const seenSessions = new Set();
+  for (const [msgId, entry] of agentThreads.entries()) {
+    if (now - entry.updatedAt > THREAD_TTL_MS) {
+      agentThreads.delete(msgId);
+    }
+  }
+  while (agentThreads.size > MAX_THREADS) {
+    const oldestKey = agentThreads.keys().next().value;
+    if (!oldestKey) break;
+    const evicted = agentThreads.get(oldestKey);
+    agentThreads.delete(oldestKey);
+    if (evicted?.session && !Array.from(agentThreads.values()).some((t) => t.session === evicted.session)) {
+      if (!seenSessions.has(evicted.session)) {
+        seenSessions.add(evicted.session);
+        evicted.session.cleanup?.().catch(() => {});
+      }
+    }
+  }
+}
+
+function rememberAgentThread(msgId, thread) {
+  if (!msgId || !thread) return;
+  thread.updatedAt = Date.now();
+  agentThreads.set(msgId, thread);
+  trackBotAiMessage(msgId);
+  pruneThreads();
+}
+
+function getAgentThread(msgId) {
+  if (!msgId) return null;
+  const thread = agentThreads.get(msgId);
+  if (!thread) return null;
+  if (Date.now() - thread.updatedAt > THREAD_TTL_MS) {
+    agentThreads.delete(msgId);
+    return null;
+  }
+  return thread;
+}
+
+function clearAllThreads() {
+  const sessions = new Set();
+  for (const t of agentThreads.values()) {
+    if (t?.session && !sessions.has(t.session)) {
+      sessions.add(t.session);
+      t.session.cleanup?.().catch(() => {});
+    }
+  }
+  agentThreads.clear();
+}
+
 function createModelSession(engine, { thinking = false } = {}) {
   if (engine === "claude") {
     const convId = crypto.randomUUID();
     let isFirst = true;
     return {
+      engine: "claude",
       name: "Claude",
       async send(prompt) {
         await ensureConfigReady({ requireChatId: false });
@@ -416,29 +474,233 @@ function createModelSession(engine, { thinking = false } = {}) {
     };
   }
 
-  const token = deepseek.readToken();
-  if (!token) {
-    throw new Error("Token DeepSeek belum diatur (isi via `.ds settoken <userToken>`, `.ai engine claude`, atau `.ai -claude`).");
-  }
   let sessionId = null;
   let parentMessageId = null;
 
   return {
+    engine: "ds",
     name: thinking ? "DeepSeek Think" : "DeepSeek",
     async send(prompt) {
+      const token = deepseek.readToken();
+      if (!token) {
+        throw new Error("Token DeepSeek belum diatur (isi via `.ds settoken <userToken>`, `.ai engine claude`, atau `.ai -claude`).");
+      }
       if (!sessionId) sessionId = await deepseek.createSession(token);
-      const resDs = await deepseek.chat(token, prompt, sessionId, parentMessageId, { thinking, search: false });
-      if (resDs.message_id) parentMessageId = resDs.message_id;
-      return resDs.reply || "";
+      try {
+        const resDs = await deepseek.chat(token, prompt, sessionId, parentMessageId, { thinking, search: false });
+        if (resDs.message_id) parentMessageId = resDs.message_id;
+        return resDs.reply || "";
+      } catch (err) {
+        // Jika session DeepSeek kedaluwarsa pada thread reply lama, buat sesi baru sekali secara transparan
+        if (parentMessageId && /session.*not found|chat_session/i.test(err?.message || "")) {
+          sessionId = await deepseek.createSession(token);
+          parentMessageId = null;
+          const resRetry = await deepseek.chat(token, prompt, sessionId, null, { thinking, search: false });
+          if (resRetry.message_id) parentMessageId = resRetry.message_id;
+          return resRetry.reply || "";
+        }
+        throw err;
+      }
     },
     async cleanup() { },
   };
 }
 
+async function runAgentTurn(m, { sock, handler, promptText, engine, thinking = false, existingThread = null, commandName = "ai" }) {
+  if (isRunning) {
+    return m.reply(res.warn(`Agent masih mengerjakan tugas lain: *${currentTaskDesc}*. Tunggu sebentar ya.`));
+  }
+
+  isRunning = true;
+  currentTaskDesc = promptText.slice(0, 60);
+  const backups = new Map();
+  const thread = existingThread || {
+    engine,
+    thinking,
+    initialized: false,
+    session: createModelSession(engine, { thinking }),
+    updatedAt: Date.now(),
+  };
+  const modelSession = thread.session;
+
+  let waitMsg = null;
+  const timeline = [];
+  let lastEditAt = 0;
+
+  const formatStreamText = (activeLine) => {
+    const recent = timeline.slice(-6);
+    const lines = [`🤖 *Agent (${modelSession.name})*${existingThread ? " · _Lanjutan_" : ""}`];
+    if (recent.length) lines.push("", ...recent);
+    if (activeLine) lines.push(activeLine);
+    return lines.join("\n");
+  };
+
+  const updateStream = async (activeLine, { force = false } = {}) => {
+    if (!waitMsg?.key) return;
+    const now = Date.now();
+    if (!force && now - lastEditAt < 900) return;
+    lastEditAt = now;
+    await sock.sendMessage(m.from, { text: formatStreamText(activeLine), edit: waitMsg.key }).catch(() => { });
+  };
+
+  const sendFinalAndTrack = async (text) => {
+    if (waitMsg?.key) {
+      const edited = await sock.sendMessage(m.from, { text, edit: waitMsg.key }).catch(() => null);
+      if (edited) {
+        rememberAgentThread(waitMsg.key.id, thread);
+        if (edited.key?.id) rememberAgentThread(edited.key.id, thread);
+        return;
+      }
+    }
+    const sent = await m.reply(text);
+    if (sent?.key?.id) rememberAgentThread(sent.key.id, thread);
+  };
+
+  try {
+    if (handler) handler._suspendPluginWatcher = true;
+    await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } }).catch(() => { });
+    waitMsg = await m.reply(
+      thread.initialized
+        ? `🤖 *Agent (${modelSession.name})* · _Melanjutkan obrolan..._`
+        : `🤖 *Agent (${modelSession.name})* · _Menganalisis struktur bot..._`
+    );
+    if (waitMsg?.key?.id) rememberAgentThread(waitMsg.key.id, thread);
+
+    let promptForTurn = thread.initialized
+      ? `LANJUTAN USER (masih di sesi & codebase yang sama):\n${promptText}\n\n` +
+        `Balas HANYA 1 JSON tool valid. Jika melakukan ubahan file, jalankan run_check dulu lalu akhiri dengan done. Jika user hanya bertanya/diskusi, langsung jawab via {"tool":"done","summary":"...","commands":[]}.`
+      : `${buildSystemInstruction()}\n\n` +
+        `TUGAS USER:\n${promptText}\n\n` +
+        `Mulai dengan membaca file contoh plugin/helper yang relevan terlebih dahulu, lalu buat/edit plugin, jalankan run_check, dan akhiri dengan done.`;
+
+    let dirtySinceLastCheck = false;
+    let passedCheck = false;
+    let hadFileChange = false;
+    let doneResult = null;
+    let consecutiveParseErrors = 0;
+
+    for (let step = 1; step <= MAX_STEPS; step++) {
+      await updateStream(`⏳ *Step ${step}/${MAX_STEPS}:* _memikirkan langkah berikutnya..._`, { force: step === 1 });
+      const rawReply = await modelSession.send(promptForTurn);
+      thread.initialized = true;
+
+      const action = parseAgentAction(rawReply);
+
+      if (!action) {
+        consecutiveParseErrors++;
+        timeline.push(`⚠️ Step ${step}: format JSON tidak valid (coba ulang)`);
+        if (consecutiveParseErrors >= 3) {
+          throw new Error("Agent berulang kali gagal menghasilkan format JSON tool yang valid.");
+        }
+        promptForTurn = looksLikeTruncatedJson(rawReply)
+          ? "JSON kamu terpotong sebelum selesai. Jika menulis file panjang, tulis kerangka ringkas dulu via write_file lalu lengkapi dengan edit_file. Balas HANYA 1 JSON valid."
+          : "Format salah. Balas HANYA 1 objek JSON valid sesuai daftar tool tanpa teks tambahan.";
+        continue;
+      }
+      consecutiveParseErrors = 0;
+
+      if (action.tool === "done") {
+        if (dirtySinceLastCheck) {
+          await updateStream(`⏳ *Step ${step}/${MAX_STEPS}:* menjalankan \`npm run check\`...`, { force: true });
+          const ciRes = await runCiCheck();
+          passedCheck = ciRes.ok;
+          timeline.push(ciRes.ok ? `✓ cek \`npm run check\`` : `✖ \`npm run check\` gagal`);
+          if (!ciRes.ok) {
+            promptForTurn =
+              `TOOL_RESULT run_check GAGAL. Perbaiki error berikut sebelum memanggil done:\n${ciRes.output.slice(-1500)}`;
+            continue;
+          }
+          dirtySinceLastCheck = false;
+        }
+        doneResult = action;
+        break;
+      }
+
+      const labelMap = {
+        list_files: `melihat \`${action.dir || "."}\``,
+        search_code: `mencari \`${action.pattern || ""}\``,
+        read_file: `baca \`${action.path || "file"}\``,
+        write_file: `tulis \`${action.path || "file"}\``,
+        edit_file: `edit \`${action.path || "file"}\``,
+        delete_file: `hapus \`${action.path || "file"}\``,
+        run_check: "cek `npm run check`",
+      };
+      const stepLabel = labelMap[action.tool] || action.tool;
+      await updateStream(`⏳ *Step ${step}/${MAX_STEPS}:* ${stepLabel}...`, { force: true });
+
+      const toolOut = await executeAgentTool(action, backups);
+      if (toolOut.dirty) {
+        hadFileChange = true;
+        dirtySinceLastCheck = true;
+        passedCheck = false;
+      } else if (toolOut.checked) {
+        passedCheck = Boolean(toolOut.ok);
+        if (toolOut.ok) dirtySinceLastCheck = false;
+      }
+
+      timeline.push(toolOut.error || toolOut.ok === false ? `✖ ${stepLabel}` : `✓ ${stepLabel}`);
+      await updateStream(`⏳ *Step ${step}/${MAX_STEPS}:* _menunggu respon AI..._`);
+
+      promptForTurn = `TOOL_RESULT (${action.tool}):\n${JSON.stringify(toolOut).slice(0, 8000)}\n\nLanjutkan dengan 1 JSON tool berikutnya.`;
+    }
+
+    if (!doneResult) {
+      if (dirtySinceLastCheck || (hadFileChange && !passedCheck)) {
+        rollbackBackups(backups);
+        throw new Error("Agent melebihi batas langkah dan perubahan dibatalkan otomatis agar bot tetap aman.");
+      }
+      doneResult = { summary: "Selesai diproses sesuai batas langkah.", commands: [] };
+    }
+
+    if (handler) handler._suspendPluginWatcherUntil = Date.now() + 1500;
+    await syncLoadedPlugins(handler, backups);
+
+    const touched = Array.from(backups.keys());
+    const cmdHint = Array.isArray(doneResult.commands) && doneResult.commands.length
+      ? `\n> *Coba tes:* ${doneResult.commands.join(", ")}`
+      : "";
+    const fileLines = touched.length
+      ? `\n> *File diubah (${touched.length}):* ${touched.map((f) => `\`${f}\``).join(", ")}`
+      : "";
+    const statusLine = touched.length
+      ? `\n> *Verifikasi:* ${passedCheck ? "npm run check lolos" : "selesai"}`
+      : "";
+    const gitHint = touched.length
+      ? `\n\n_Kalau udah cocok setelah dites, push ke GitHub pakai:_ \`${m.prefix}git push feat: ...\`\n_Kalau mau batalin perubahan:_ \`${m.prefix}git discard\``
+      : "";
+    const replyTip = `\n_Balas pesan ini untuk lanjut chat / revisi (Khusus Owner)._`;
+
+    await sendFinalAndTrack(
+      res.success(`${doneResult.summary || "Tugas selesai."}` + fileLines + cmdHint + statusLine) + gitHint + replyTip
+    );
+    await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } }).catch(() => { });
+  } catch (err) {
+    console.error("[AGENT_ERR]", err);
+    if (backups.size) {
+      if (handler) handler._suspendPluginWatcherUntil = Date.now() + 1500;
+      rollbackBackups(backups);
+    }
+    await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
+    const rawErr = err?.message || String(err);
+    const errMsg =
+      thread.engine === "ds" && /invalid[_\s-]*token|expired|401|403|unauthorized/i.test(rawErr)
+        ? `Token DeepSeek tidak valid / kedaluwarsa (${rawErr}).\n\nSolusi:\n• Perbarui token: *${m.prefix}ds settoken <userToken>*\n• Atau pakai Claude: *${m.prefix}${commandName} -claude <tugas>* (ubah permanen: *${m.prefix}${commandName} engine claude*)`
+        : rawErr;
+    await sendFinalAndTrack(res.error(errMsg) + "\n_Balas pesan ini setelah perbaikan jika ingin lanjut._").catch(() => { });
+  } finally {
+    if (handler) {
+      handler._suspendPluginWatcher = false;
+      handler._suspendPluginWatcherUntil = Date.now() + 1000;
+    }
+    isRunning = false;
+    currentTaskDesc = "";
+  }
+}
+
 export default {
   cmd: ["ai", "devai", "botdev", "agent"],
   category: "owner",
-  desc: "AI Coding Agent untuk membuat/edit plugin bot langsung dari WhatsApp (Owner Only)",
+  desc: "AI Coding Agent streaming dengan lanjut chat via reply (Owner Only)",
   exec: async (m, { sock, handler, args, query, command }) => {
     if (!m.isOwner) return m.reply(res.owner);
 
@@ -459,26 +721,40 @@ export default {
         `*STATUS AGENT*\n` +
         `> Engine default: *${readDefaultEngine()}*\n` +
         `> Sedang bekerja: *${isRunning ? `Ya (${currentTaskDesc})` : "Tidak"}*\n` +
+        `> Thread aktif: *${agentThreads.size}*\n` +
         `> Zona edit: \`plugins/<kategori>/<nama>.js\` (selain \`plugins/owner/\`)`
       );
     }
 
-    if (sub === "unlock" || sub === "reset") {
+    if (sub === "unlock" || sub === "reset" || sub === "clear") {
       isRunning = false;
       currentTaskDesc = "";
+      if (sub === "reset" || sub === "clear") clearAllThreads();
       await m.react("🔓");
-      return m.reply(res.success("Lock status agent di-reset."));
+      return m.reply(
+        res.success(sub === "unlock" ? "Lock status agent di-reset." : "Lock status & semua thread obrolan agent dibersihkan.")
+      );
     }
 
     let rawPrompt = (query || args.join(" ") || "").trim();
-    let engine = readDefaultEngine();
-    let thinking = false;
+    const quotedThread = m.quoted?.id ? getAgentThread(m.quoted.id) : null;
+    let forceNew = false;
+    if (/(?:^|\s)--?new(?=\s|$)/i.test(rawPrompt)) {
+      forceNew = true;
+      rawPrompt = rawPrompt.replace(/(?:^|\s)--?new(?=\s|$)/gi, " ").trim();
+    }
+
+    let engine = quotedThread && !forceNew ? quotedThread.engine : readDefaultEngine();
+    let thinking = quotedThread && !forceNew ? quotedThread.thinking : false;
+    let engineOverridden = false;
 
     if (/(?:^|\s)(?:--?claude|--?cl)(?=\s|$)/i.test(rawPrompt)) {
       engine = "claude";
+      engineOverridden = true;
       rawPrompt = rawPrompt.replace(/(?:^|\s)(?:--?claude|--?cl)(?=\s|$)/gi, " ").trim();
     } else if (/(?:^|\s)(?:--?deepseek|--?ds)(?=\s|$)/i.test(rawPrompt)) {
       engine = "ds";
+      engineOverridden = true;
       rawPrompt = rawPrompt.replace(/(?:^|\s)(?:--?deepseek|--?ds)(?=\s|$)/gi, " ").trim();
     }
 
@@ -497,8 +773,10 @@ export default {
             "-claude tambahin command .spin di plugins/tools/",
             "engine ds",
             "status",
+            "reset",
           ],
-          `• Engine default: *${engine}* (override pakai \`-ds\` / \`-claude\`, tambah \`-think\` untuk DeepThink)\n` +
+          `• Engine default: *${readDefaultEngine()}* (override pakai \`-ds\` / \`-claude\`, tambah \`-think\` untuk DeepThink)\n` +
+          "• *Reply* balasan Agent untuk lanjut ngobrol/revisi di sesi yang sama (khusus Owner), atau pakai `-new` untuk sesi baru.\n" +
           "• Hak akses AI: bebas baca `src/` & `main.js`, tapi **hanya boleh menulis/edit di `plugins/` non-owner**.\n" +
           "• Selesai editing → otomatis tes `npm run check` → kalau cocok, push via `.git push`.",
           "AI Coding Agent Bot (Owner Only)"
@@ -506,154 +784,37 @@ export default {
       );
     }
 
-    if (isRunning) {
-      return m.reply(res.warn(`Agent masih mengerjakan tugas lain: *${currentTaskDesc}*. Tunggu sebentar ya.`));
-    }
+    const activeThread = !forceNew && (!engineOverridden || engine === quotedThread?.engine) ? quotedThread : null;
+    return runAgentTurn(m, {
+      sock,
+      handler,
+      promptText: rawPrompt,
+      engine,
+      thinking,
+      existingThread: activeThread,
+      commandName: command,
+    });
+  },
 
-    isRunning = true;
-    currentTaskDesc = rawPrompt.slice(0, 60);
-    const backups = new Map();
-    let modelSession = null;
-    let waitMsg = null;
+  after: async (m, { sock, handler }) => {
+    if (!m.isOwner) return;
+    if (!m.quoted?.id) return;
 
-    const updateWait = async (statusText) => {
-      if (!waitMsg?.key) return;
-      await sock.sendMessage(m.from, { text: statusText, edit: waitMsg.key }).catch(() => { });
-    };
+    const thread = getAgentThread(m.quoted.id);
+    if (!thread) return;
+    if (isCommandMessage(handler, m.body)) return;
 
-    try {
-      if (handler) handler._suspendPluginWatcher = true;
-      modelSession = createModelSession(engine, { thinking });
-      await sock.sendMessage(m.from, { react: { text: "⏳", key: m.key } });
-      waitMsg = await m.reply(`_Agent (${modelSession.name}) mulai menganalisis struktur bot..._`);
+    const followUp = (m.text || m.body || "").trim();
+    if (!followUp) return;
 
-      let promptForTurn =
-        `${buildSystemInstruction()}\n\n` +
-        `TUGAS USER:\n${rawPrompt}\n\n` +
-        `Mulai dengan membaca file contoh plugin/helper yang relevan terlebih dahulu, lalu buat/edit plugin, jalankan run_check, dan akhiri dengan done.`;
-
-      let dirtySinceLastCheck = false;
-      let passedCheck = true;
-      let doneResult = null;
-      let consecutiveParseErrors = 0;
-
-      for (let step = 1; step <= MAX_STEPS; step++) {
-        const rawReply = await modelSession.send(promptForTurn);
-        const action = parseAgentAction(rawReply);
-
-        if (!action) {
-          consecutiveParseErrors++;
-          if (consecutiveParseErrors >= 3) {
-            throw new Error("Agent berulang kali gagal menghasilkan format JSON tool yang valid.");
-          }
-          promptForTurn = looksLikeTruncatedJson(rawReply)
-            ? "JSON kamu terpotong sebelum selesai. Jika menulis file panjang, tulis kerangka ringkas dulu via write_file lalu lengkapi dengan edit_file. Balas HANYA 1 JSON valid."
-            : "Format salah. Balas HANYA 1 objek JSON valid sesuai daftar tool tanpa teks tambahan.";
-          continue;
-        }
-        consecutiveParseErrors = 0;
-
-        if (action.tool === "done") {
-          if (dirtySinceLastCheck) {
-            await updateWait(`_Step ${step}/${MAX_STEPS}: memverifikasi dengan npm run check..._`);
-            const ciRes = await runCiCheck();
-            passedCheck = ciRes.ok;
-            if (!ciRes.ok) {
-              promptForTurn =
-                `TOOL_RESULT run_check GAGAL. Perbaiki error berikut sebelum memanggil done:\n${ciRes.output.slice(-1500)}`;
-              continue;
-            }
-            dirtySinceLastCheck = false;
-          }
-          doneResult = action;
-          break;
-        }
-
-        const labelMap = {
-          list_files: `melihat folder ${action.dir || "."}`,
-          search_code: `mencari "${action.pattern || ""}"`,
-          read_file: `membaca ${action.path || "file"}`,
-          write_file: `menulis ${action.path || "file"}`,
-          edit_file: `mengedit ${action.path || "file"}`,
-          delete_file: `menghapus ${action.path || "file"}`,
-          run_check: "menjalankan npm run check",
-        };
-        await updateWait(`_Step ${step}/${MAX_STEPS}: ${labelMap[action.tool] || action.tool}..._`);
-
-        const toolOut = await executeAgentTool(action, backups);
-        if (toolOut.dirty) {
-          dirtySinceLastCheck = true;
-          passedCheck = false;
-        } else if (toolOut.checked) {
-          passedCheck = Boolean(toolOut.ok);
-          if (toolOut.ok) dirtySinceLastCheck = false;
-        }
-
-        promptForTurn = `TOOL_RESULT (${action.tool}):\n${JSON.stringify(toolOut).slice(0, 8000)}\n\nLanjutkan dengan 1 JSON tool berikutnya.`;
-      }
-
-      if (!doneResult) {
-        if (dirtySinceLastCheck || !passedCheck) {
-          rollbackBackups(backups);
-          throw new Error("Agent melebihi batas langkah dan perubahan dibatalkan otomatis agar bot tetap aman.");
-        }
-        doneResult = { summary: "Selesai diproses sesuai batas langkah.", commands: [] };
-      }
-
-      if (handler) handler._suspendPluginWatcherUntil = Date.now() + 1500;
-      await syncLoadedPlugins(handler, backups);
-
-      const touched = Array.from(backups.keys());
-      const cmdHint = Array.isArray(doneResult.commands) && doneResult.commands.length
-        ? `\n> *Coba tes:* ${doneResult.commands.join(", ")}`
-        : "";
-      const fileLines = touched.length
-        ? `\n> *File diubah (${touched.length}):* ${touched.map((f) => `\`${f}\``).join(", ")}`
-        : "";
-      const gitHint = touched.length
-        ? `\n\n_Kalau udah cocok setelah dites, push ke GitHub pakai:_ \`${m.prefix}git push feat: ...\`\n_Kalau mau batalin perubahan:_ \`${m.prefix}git discard\``
-        : "";
-
-      await sock.sendMessage(
-        m.from,
-        {
-          text:
-            res.success(
-              `${doneResult.summary || "Tugas selesai."}` +
-              fileLines +
-              cmdHint +
-              `\n> *Verifikasi:* ${passedCheck ? "npm run check lolos" : "tidak ada perubahan file"}`
-            ) + gitHint,
-          edit: waitMsg.key,
-        }
-      );
-      await sock.sendMessage(m.from, { react: { text: "✅", key: m.key } });
-    } catch (err) {
-      console.error("[AGENT_ERR]", err);
-      if (backups.size) {
-        if (handler) handler._suspendPluginWatcherUntil = Date.now() + 1500;
-        rollbackBackups(backups);
-      }
-      await sock.sendMessage(m.from, { react: { text: "❌", key: m.key } }).catch(() => { });
-      const rawErr = err?.message || String(err);
-      const errMsg =
-        engine === "ds" && /invalid token|expired|401|403|unauthorized/i.test(rawErr)
-          ? `Token DeepSeek tidak valid / kedaluwarsa (${rawErr}).\n\nSolusi:\n• Perbarui token: *${m.prefix}ds settoken <userToken>*\n• Atau pakai Claude: *${m.prefix}${command} -claude <tugas>* (ubah permanen: *${m.prefix}${command} engine claude*)`
-          : rawErr;
-      const errText = res.error(errMsg);
-      if (waitMsg?.key) {
-        await sock.sendMessage(m.from, { text: errText, edit: waitMsg.key }).catch(() => { });
-      } else {
-        await m.reply(errText);
-      }
-    } finally {
-      if (handler) {
-        handler._suspendPluginWatcher = false;
-        handler._suspendPluginWatcherUntil = Date.now() + 1000;
-      }
-      isRunning = false;
-      currentTaskDesc = "";
-      if (modelSession) await modelSession.cleanup().catch(() => { });
-    }
+    void runAgentTurn(m, {
+      sock,
+      handler,
+      promptText: followUp,
+      engine: thread.engine,
+      thinking: thread.thinking,
+      existingThread: thread,
+      commandName: "ai",
+    });
   },
 };

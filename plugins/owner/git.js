@@ -83,18 +83,30 @@ async function ensureGitIdentity() {
   }
 }
 
+const SENSITIVE_GIT_PATH_RE = /^(?:\.env(?:\.|$)|data\/|node_modules\/|.*\.(?:pem|key)$)/i;
+
 async function stageSafeAndCommit(message) {
-  await runGit(["add", "--all", "--", ":!.env", ":!.env.*", ":!data", ":!*.pem", ":!*.key"]);
-  await runGit(["reset", "-q", "--", ".env", ".env.*", "data"]).catch(() => {});
+  await runGit(["add", "-A"]);
+
+  const { stdout: stagedBefore } = await runGit(["diff", "--cached", "--name-only"]);
+  const blocked = stagedBefore
+    .split(/\r?\n/)
+    .map((f) => f.trim())
+    .filter((f) => f && SENSITIVE_GIT_PATH_RE.test(f));
+
+  if (blocked.length) {
+    await runGit(["reset", "-q", "HEAD", "--", ...blocked]).catch(() => {});
+  }
 
   const { stdout: staged } = await runGit(["diff", "--cached", "--name-only"]);
-  if (!staged.trim()) return { committed: false, files: [] };
+  const files = staged.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
+  if (!files.length) return { committed: false, files: [] };
 
   await ensureGitIdentity();
   await runGit(["commit", "-m", message]);
   return {
     committed: true,
-    files: staged.trim().split(/\r?\n/).filter(Boolean),
+    files,
   };
 }
 
